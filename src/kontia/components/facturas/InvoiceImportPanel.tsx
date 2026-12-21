@@ -1,24 +1,40 @@
 // @ts-nocheck -- migrated KONTIA code, typed under its original looser tsconfig
-import { useRef, useState, useEffect } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
-import { UploadCloud } from 'lucide-react';
-import { useAuth } from '../../contexts/AuthContext';
-import { prepareInvoiceXml, savePreparedInvoice, readInvoiceXml, type PreparedInvoice } from '../../services/invoiceImport';
-import { parseInvoicePaperXml } from '../../services/invoicePaper';
-import { invoiceDate } from '../../services/invoicePresentation';
-import { parseREP, esComplementoDePago } from '../../services/importer/parsers/rep';
-import { importarRep } from '../../services/repService';
-import { requestDeadline } from '../../services/requestDeadline';
-import type { CanonicalRep } from '../../types/importer';
-import { MAX_ARCHIVOS_LOTE, MAX_BYTES_ARCHIVO, MAX_BYTES_ZIP, validarArchivo, validarLote } from '../../lib/limitesImportacion';
-import { extraerXmlDeZip } from '../../lib/zipImport';
-import { invalidarTrasImportarCfdi } from '../../lib/invalidarCfdi';
-import { detectarTipoCfdi, enrutarYGuardarCfdiXml, type TipoCfdiEnrutado } from '../../services/xml/enrutarCfdiXml';
+import { useRef, useState, useEffect } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { UploadCloud } from "lucide-react";
+import { useAuth } from "../../contexts/AuthContext";
+import {
+  prepareInvoiceXml,
+  savePreparedInvoice,
+  readInvoiceXml,
+  type PreparedInvoice,
+} from "../../services/invoiceImport";
+import { parseInvoicePaperXml } from "../../services/invoicePaper";
+import { invoiceDate } from "../../services/invoicePresentation";
+import { parseREP, esComplementoDePago } from "../../services/importer/parsers/rep";
+import { importarRep } from "../../services/repService";
+import { requestDeadline } from "../../services/requestDeadline";
+import type { CanonicalRep } from "../../types/importer";
+import {
+  MAX_ARCHIVOS_LOTE,
+  MAX_BYTES_ARCHIVO,
+  MAX_BYTES_ZIP,
+  validarArchivo,
+  validarLote,
+} from "../../lib/limitesImportacion";
+import { extraerXmlDeZip } from "../../lib/zipImport";
+import { invalidarTrasImportarCfdi } from "../../lib/invalidarCfdi";
+import {
+  detectarTipoCfdi,
+  enrutarYGuardarCfdiXml,
+  type TipoCfdiEnrutado,
+} from "../../services/xml/enrutarCfdiXml";
+import { agruparErroresImportacion } from "../../lib/erroresImportacion";
 
 type Row = {
   name: string;
   tipoCfdi?: TipoCfdiEnrutado;
-  resolvedDirection?: 'issued' | 'received';
+  resolvedDirection?: "issued" | "received";
   prepared?: PreparedInvoice;
   rep?: CanonicalRep;
   rawDfnXml?: string;
@@ -28,35 +44,37 @@ type Row = {
 };
 
 function etiquetaBadgeRow(r: Row): string | null {
-  if (r.tipoCfdi === 'P') return 'REP';
-  if (r.tipoCfdi === 'N') return 'Nómina';
-  if (r.tipoCfdi === 'T') return 'Traslado';
-  if (r.resolvedDirection) return r.resolvedDirection === 'issued' ? 'Emitida' : 'Recibida';
+  if (r.tipoCfdi === "P") return "REP";
+  if (r.tipoCfdi === "N") return "Nómina";
+  if (r.tipoCfdi === "T") return "Traslado";
+  if (r.resolvedDirection) return r.resolvedDirection === "issued" ? "Emitida" : "Recibida";
   return null;
 }
 
-function detectarDireccionXml(xml: string, rfcEntidad: string): 'issued' | 'received' {
+function detectarDireccionXml(xml: string, rfcEntidad: string): "issued" | "received" {
   const rfcNorm = rfcEntidad.trim().toUpperCase();
   const paper = parseInvoicePaperXml(xml);
   const emisor = paper.issuer.rfc.trim().toUpperCase();
   const receptor = paper.receiver.rfc.trim().toUpperCase();
-  if (emisor === rfcNorm) return 'issued';
-  if (receptor === rfcNorm) return 'received';
-  throw new Error(`Ni el emisor (${emisor}) ni el receptor (${receptor}) corresponden al RFC ${rfcNorm}.`);
+  if (emisor === rfcNorm) return "issued";
+  if (receptor === rfcNorm) return "received";
+  throw new Error(
+    `Ni el emisor (${emisor}) ni el receptor (${receptor}) corresponden al RFC ${rfcNorm}.`,
+  );
 }
 
 export function InvoiceImportPanel({
   org,
   entity,
   rfc,
-  direction = 'auto',
+  direction = "auto",
   defaultOpen = false,
   onImported,
 }: {
   org: string;
   entity: string;
   rfc: string;
-  direction?: 'issued' | 'received' | 'auto';
+  direction?: "issued" | "received" | "auto";
   defaultOpen?: boolean;
   onImported?: () => void;
 }) {
@@ -75,7 +93,7 @@ export function InvoiceImportPanel({
     porDestino: { ie: number; rep: number; nomina: number; traslado: number };
   } | null>(null);
   const [progreso, setProgreso] = useState({ hechos: 0, total: 0 });
-  const [fase, setFase] = useState<'preparando' | 'guardando' | null>(null);
+  const [fase, setFase] = useState<"preparando" | "guardando" | null>(null);
   const [cancelado, setCancelado] = useState(false);
   const alive = useRef(true);
   const lock = useRef(false);
@@ -96,7 +114,7 @@ export function InvoiceImportPanel({
     };
   }, []);
 
-  if (!['owner', 'admin', 'accountant', 'treasury'].includes(activeRole ?? '')) return null;
+  if (!["owner", "admin", "accountant", "treasury"].includes(activeRole ?? "")) return null;
 
   async function prepare(files: File[]) {
     if (lock.current) return;
@@ -104,7 +122,7 @@ export function InvoiceImportPanel({
     setOpen(true);
     setBusy(true);
     setCancelado(false);
-    setFase('preparando');
+    setFase("preparando");
     abortRef.current = new AbortController();
     const signal = abortRef.current.signal;
     const next: Row[] = [];
@@ -114,17 +132,22 @@ export function InvoiceImportPanel({
         if (/\.zip$/i.test(file.name)) {
           try {
             const bytes = new Uint8Array(await file.arrayBuffer());
-            if (bytes.length > MAX_BYTES_ZIP) throw new Error(`ZIP mayor a ${Math.round(MAX_BYTES_ZIP / 1024 / 1024)} MB`);
+            if (bytes.length > MAX_BYTES_ZIP)
+              throw new Error(`ZIP mayor a ${Math.round(MAX_BYTES_ZIP / 1024 / 1024)} MB`);
             const extraidos = extraerXmlDeZip(bytes);
             xmls.push(...extraidos);
-            if (extraidos.length === 0) next.push({ name: file.name, error: 'El ZIP no contiene archivos .xml' });
+            if (extraidos.length === 0)
+              next.push({ name: file.name, error: "El ZIP no contiene archivos .xml" });
           } catch (e) {
             next.push({ name: file.name, error: `ZIP inválido: ${(e as Error).message}` });
           }
           continue;
         }
         try {
-          if (!file.size || file.size > MAX_BYTES_ARCHIVO) throw new Error(`Archivo vacío o mayor a ${Math.round(MAX_BYTES_ARCHIVO / 1024 / 1024)} MB`);
+          if (!file.size || file.size > MAX_BYTES_ARCHIVO)
+            throw new Error(
+              `Archivo vacío o mayor a ${Math.round(MAX_BYTES_ARCHIVO / 1024 / 1024)} MB`,
+            );
           xmls.push({ name: file.name, xml: await readInvoiceXml(file) });
         } catch (e) {
           next.push({ name: file.name, error: (e as Error).message });
@@ -133,7 +156,7 @@ export function InvoiceImportPanel({
 
       const rechazo = validarLote(xmls.map((x) => ({ size: x.xml.length })));
       if (rechazo) {
-        setRows([{ name: 'Selección', error: rechazo }]);
+        setRows([{ name: "Selección", error: rechazo }]);
         return;
       }
 
@@ -152,50 +175,59 @@ export function InvoiceImportPanel({
             }
             try {
               const tipoCfdi = detectarTipoCfdi(xml);
-              if (tipoCfdi === 'P' || esComplementoDePago(xml)) {
+              if (tipoCfdi === "P" || esComplementoDePago(xml)) {
                 const rep = await parseREP(xml);
                 const rfcNorm = rfc.trim().toUpperCase();
                 const emisorRep = rep.issuer_rfc.trim().toUpperCase();
                 const receptorRep = rep.receiver_rfc.trim().toUpperCase();
-                const dirRep: 'issued' | 'received' =
-                  direction === 'auto'
+                const dirRep: "issued" | "received" =
+                  direction === "auto"
                     ? emisorRep === rfcNorm
-                      ? 'issued'
+                      ? "issued"
                       : receptorRep === rfcNorm
-                        ? 'received'
+                        ? "received"
                         : (() => {
                             throw new Error(`El REP no corresponde al RFC ${rfcNorm}.`);
                           })()
                     : direction;
-                const rfcEsperado = dirRep === 'issued' ? emisorRep : receptorRep;
+                const rfcEsperado = dirRep === "issued" ? emisorRep : receptorRep;
                 if (rfcEsperado !== rfcNorm) {
-                  throw new Error(`El RFC ${dirRep === 'issued' ? 'emisor' : 'receptor'} del REP no corresponde a la empresa seleccionada.`);
+                  throw new Error(
+                    `El RFC ${dirRep === "issued" ? "emisor" : "receptor"} del REP no corresponde a la empresa seleccionada.`,
+                  );
                 }
-                preparados[i] = { name, rep, tipoCfdi: 'P', resolvedDirection: dirRep };
-              } else if (tipoCfdi === 'N' || tipoCfdi === 'T') {
-                const dirXml = direction === 'auto' ? detectarDireccionXml(xml, rfc) : direction;
+                preparados[i] = { name, rep, tipoCfdi: "P", resolvedDirection: dirRep };
+              } else if (tipoCfdi === "N" || tipoCfdi === "T") {
+                const dirXml = direction === "auto" ? detectarDireccionXml(xml, rfc) : direction;
                 preparados[i] = {
                   name,
                   rawDfnXml: xml,
                   tipoCfdi,
                   resolvedDirection: dirXml,
                   advertencias: [
-                    tipoCfdi === 'N'
-                      ? 'Se enviará al Buzón Inteligente DFN (Nómina).'
-                      : 'Se enviará al Buzón Inteligente DFN (Traslado / Carta Porte).',
+                    tipoCfdi === "N"
+                      ? "Se enviará al Buzón Inteligente DFN (Nómina)."
+                      : "Se enviará al Buzón Inteligente DFN (Traslado / Carta Porte).",
                   ],
                 };
               } else {
-                const dirXml = direction === 'auto' ? detectarDireccionXml(xml, rfc) : direction;
+                const dirXml = direction === "auto" ? detectarDireccionXml(xml, rfc) : direction;
                 const prepared = await prepareInvoiceXml(name, xml, rfc, dirXml);
-                preparados[i] = { name, prepared, tipoCfdi, resolvedDirection: dirXml, advertencias: prepared.advertencias };
+                preparados[i] = {
+                  name,
+                  prepared,
+                  tipoCfdi,
+                  resolvedDirection: dirXml,
+                  advertencias: prepared.advertencias,
+                };
               }
             } catch (e) {
               preparados[i] = { name, error: (e as Error).message };
             }
           }),
         );
-        if (alive.current) setProgreso({ hechos: Math.min(k + CONC_PREP, xmls.length), total: xmls.length });
+        if (alive.current)
+          setProgreso({ hechos: Math.min(k + CONC_PREP, xmls.length), total: xmls.length });
       }
       next.push(...preparados.filter(Boolean));
       if (alive.current) setRows(next);
@@ -214,7 +246,7 @@ export function InvoiceImportPanel({
     lock.current = true;
     setBusy(true);
     setCancelado(false);
-    setFase('guardando');
+    setFase("guardando");
     abortRef.current = new AbortController();
     const signal = abortRef.current.signal;
     setResultado(null);
@@ -228,7 +260,13 @@ export function InvoiceImportPanel({
     try {
       const pendientes = rows
         .map((r, i) => ({ r, i }))
-        .filter(({ r }) => (r.prepared || r.rep || r.rawDfnXml) && r.status !== 'imported' && r.status !== 'existing' && r.status !== 'repaired');
+        .filter(
+          ({ r }) =>
+            (r.prepared || r.rep || r.rawDfnXml) &&
+            r.status !== "imported" &&
+            r.status !== "existing" &&
+            r.status !== "repaired",
+        );
       setProgreso({ hechos: 0, total: pendientes.length });
       const CONCURRENCIA = 5;
       let hechos = 0;
@@ -238,20 +276,31 @@ export function InvoiceImportPanel({
           pendientes.slice(k, k + CONCURRENCIA).map(async ({ r, i }) => {
             try {
               if (r.rep) {
-                const repResult = await requestDeadline(() => importarRep(r.rep!, { organizationId: org, legalEntityId: entity }), {
-                  timeoutMs: 30000,
-                  signal,
-                  timeoutMessage: 'El complemento de pago no respondió en 30 segundos; reinténtalo.',
-                });
+                const repResult = await requestDeadline(
+                  () => importarRep(r.rep!, { organizationId: org, legalEntityId: entity }),
+                  {
+                    timeoutMs: 30000,
+                    signal,
+                    timeoutMessage:
+                      "El complemento de pago no respondió en 30 segundos; reinténtalo.",
+                  },
+                );
                 importadas++;
                 porDestino.rep++;
                 const advertencias = [
                   ...(repResult.advertencias ?? []),
                   ...(repResult.sin_relacionar?.length
-                    ? [`Importado sin relacionar: ${repResult.sin_relacionar.length} factura(s) relacionada(s) aún no están importadas; el pago se resolverá al importarlas.`]
+                    ? [
+                        `Importado sin relacionar: ${repResult.sin_relacionar.length} factura(s) relacionada(s) aún no están importadas; el pago se resolverá al importarlas.`,
+                      ]
                     : []),
                 ];
-                if (alive.current) setRows((old) => old.map((rr, j) => (j === i ? { ...rr, error: undefined, status: 'imported', advertencias } : rr)));
+                if (alive.current)
+                  setRows((old) =>
+                    old.map((rr, j) =>
+                      j === i ? { ...rr, error: undefined, status: "imported", advertencias } : rr,
+                    ),
+                  );
               } else if (r.rawDfnXml) {
                 const routed = await requestDeadline(
                   () =>
@@ -265,12 +314,12 @@ export function InvoiceImportPanel({
                   {
                     timeoutMs: 30000,
                     signal,
-                    timeoutMessage: 'El comprobante no respondió en 30 segundos; reinténtalo.',
+                    timeoutMessage: "El comprobante no respondió en 30 segundos; reinténtalo.",
                   },
                 );
-                if (routed.status === 'existing') existentes++;
+                if (routed.status === "existing") existentes++;
                 else importadas++;
-                if (routed.tipo === 'N') porDestino.nomina++;
+                if (routed.tipo === "N") porDestino.nomina++;
                 else porDestino.traslado++;
                 if (alive.current) {
                   setRows((old) =>
@@ -280,24 +329,36 @@ export function InvoiceImportPanel({
                             ...rr,
                             error: undefined,
                             status: routed.status,
-                            advertencias: [...(rr.advertencias ?? []), ...(routed.advertencias ?? [])],
+                            advertencias: [
+                              ...(rr.advertencias ?? []),
+                              ...(routed.advertencias ?? []),
+                            ],
                           }
                         : rr,
                     ),
                   );
                 }
               } else {
-                const dirEfectiva = r.resolvedDirection ?? (direction === 'auto' ? 'received' : direction);
+                const dirEfectiva =
+                  r.resolvedDirection ?? (direction === "auto" ? "received" : direction);
                 const result = await requestDeadline(
-                  () => savePreparedInvoice(r.prepared!, { organizationId: org, legalEntityId: entity, userId: user.id, rfc, direction: dirEfectiva }),
+                  () =>
+                    savePreparedInvoice(r.prepared!, {
+                      organizationId: org,
+                      legalEntityId: entity,
+                      userId: user.id,
+                      rfc,
+                      direction: dirEfectiva,
+                    }),
                   {
                     timeoutMs: 30000,
                     signal,
-                    timeoutMessage: 'La factura no respondió en 30 segundos; puede no haberse guardado, reinténtala.',
+                    timeoutMessage:
+                      "La factura no respondió en 30 segundos; puede no haberse guardado, reinténtala.",
                   },
                 );
-                if (result.status === 'imported') importadas++;
-                else if (result.status === 'imported_with_pending') {
+                if (result.status === "imported") importadas++;
+                else if (result.status === "imported_with_pending") {
                   parciales++;
                   porCompletar.add(i);
                 } else existentes++;
@@ -305,7 +366,9 @@ export function InvoiceImportPanel({
                 const extraWarnings = [
                   ...(result.pendingWarning ? [result.pendingWarning] : []),
                   ...(result.dualProjected
-                    ? ['Proyección dual creada: se registró como ingreso y gasto en ambas empresas de la organización.']
+                    ? [
+                        "Proyección dual creada: se registró como ingreso y gasto en ambas empresas de la organización.",
+                      ]
                     : []),
                   ...(result.dfnWarning ? [result.dfnWarning] : []),
                 ];
@@ -328,7 +391,12 @@ export function InvoiceImportPanel({
               if (signal.aborted) return;
               errores++;
               fallidos.add(i);
-              if (alive.current) setRows((old) => old.map((rr, j) => (j === i ? { ...rr, error: (e as Error).message, status: 'error' } : rr)));
+              if (alive.current)
+                setRows((old) =>
+                  old.map((rr, j) =>
+                    j === i ? { ...rr, error: (e as Error).message, status: "error" } : rr,
+                  ),
+                );
             }
             hechos++;
             if (alive.current) setProgreso({ hechos, total: pendientes.length });
@@ -336,12 +404,14 @@ export function InvoiceImportPanel({
         );
       }
       await invalidarTrasImportarCfdi(cache);
-      await cache.invalidateQueries({ queryKey: ['rep-followup', org] });
+      await cache.invalidateQueries({ queryKey: ["rep-followup", org] });
       if (importadas > 0) onImported?.();
       if (alive.current) {
         setResultado({ importadas, existentes, errores, parciales, porDestino });
         const conservar = new Set([...fallidos, ...porCompletar]);
-        setRows((old) => (fallidos.size || porCompletar.size ? old.filter((_, j) => conservar.has(j)) : []));
+        setRows((old) =>
+          fallidos.size || porCompletar.size ? old.filter((_, j) => conservar.has(j)) : [],
+        );
         if (fallidos.size) setSoloErrores(true);
       }
     } finally {
@@ -354,38 +424,60 @@ export function InvoiceImportPanel({
     }
   }
 
-  const pending = rows.filter((r) => (r.prepared || r.rep || r.rawDfnXml) && r.status !== 'imported' && r.status !== 'existing' && r.status !== 'repaired');
+  const pending = rows.filter(
+    (r) =>
+      (r.prepared || r.rep || r.rawDfnXml) &&
+      r.status !== "imported" &&
+      r.status !== "existing" &&
+      r.status !== "repaired",
+  );
   const errores = rows.filter((r) => r.error);
   const listos = rows.filter((r) => r.prepared || r.rep || r.rawDfnXml);
   const descargarErrores = () => {
-    const csv = ['archivo,error', ...errores.map((r) => `"${r.name}","${(r.error ?? '').replace(/"/g, '""')}"`)].join('\n');
-    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
-    const a = document.createElement('a');
+    const csv = [
+      "archivo,error",
+      ...errores.map((r) => `"${r.name}","${(r.error ?? "").replace(/"/g, '""')}"`),
+    ].join("\n");
+    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+    const a = document.createElement("a");
     a.href = url;
-    a.download = 'errores-importacion.csv';
+    a.download = "errores-importacion.csv";
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   const etiquetaDireccion =
-    direction === 'issued' ? 'Emitidas' : direction === 'received' ? 'Recibidas' : 'Emitidas o Recibidas (auto-detectadas por RFC)';
+    direction === "issued"
+      ? "Emitidas"
+      : direction === "received"
+        ? "Recibidas"
+        : "Emitidas o Recibidas (auto-detectadas por RFC)";
 
   return (
-    <section aria-label="Importación manual de XML o ZIP" className="portfolio-panel space-y-3 rounded-xl border border-outline-variant bg-surface-container-lowest p-4">
+    <section
+      aria-label="Importación manual de XML o ZIP"
+      className="portfolio-panel space-y-3 rounded-xl border border-outline-variant bg-surface-container-lowest p-4"
+    >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <UploadCloud size={18} className="text-primary" aria-hidden="true" />
           <span className="font-label-md font-semibold">Subida manual de XML / ZIP del SAT</span>
         </div>
-        <button className="recon-secondary" disabled={busy} aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-          {open ? 'Ocultar importador' : 'Subir XML o ZIP'}
+        <button
+          className="recon-secondary"
+          disabled={busy}
+          aria-expanded={open}
+          onClick={() => setOpen((v) => !v)}
+        >
+          {open ? "Ocultar importador" : "Subir XML o ZIP"}
         </button>
       </div>
 
       {open && (
         <>
           <p className="font-body-sm text-on-surface-variant">
-            Empresa RFC <strong>{rfc}</strong> · {etiquetaDireccion}. Revisa la previsualización y confirma para guardar tus comprobantes en el sistema.
+            Empresa RFC <strong>{rfc}</strong> · {etiquetaDireccion}. Revisa la previsualización y
+            confirma para guardar tus comprobantes en el sistema.
           </p>
           <div
             onDragOver={(e) => {
@@ -399,11 +491,17 @@ export function InvoiceImportPanel({
               if (!busy) void prepare(Array.from(e.dataTransfer.files ?? []));
             }}
             className={`mt-2 rounded-xl border-2 border-dashed p-6 text-center transition ${
-              dragOver ? 'border-primary bg-primary/5' : 'border-outline-variant bg-surface-container-low'
+              dragOver
+                ? "border-primary bg-primary/5"
+                : "border-outline-variant bg-surface-container-low"
             }`}
           >
             <UploadCloud size={26} className="mx-auto mb-2 text-primary" aria-hidden="true" />
-            <p className="text-sm font-semibold">{dragOver ? 'Suelta los XML o ZIP aquí' : 'Arrastra aquí tus XML del SAT o un archivo .ZIP'}</p>
+            <p className="text-sm font-semibold">
+              {dragOver
+                ? "Suelta los XML o ZIP aquí"
+                : "Arrastra aquí tus XML del SAT o un archivo .ZIP"}
+            </p>
             <p className="mt-1 text-xs text-on-surface-variant">o bien</p>
             <label className="mt-2 inline-block cursor-pointer rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-on-primary hover:opacity-95">
               Seleccionar archivos (.xml / .zip)
@@ -415,51 +513,76 @@ export function InvoiceImportPanel({
                 className="hidden"
                 onChange={(e) => {
                   void prepare(Array.from(e.target.files ?? []));
-                  e.target.value = '';
+                  e.target.value = "";
                 }}
               />
             </label>
             <p className="mt-2 text-xs text-on-surface-variant">
-              Hasta {MAX_ARCHIVOS_LOTE} XML · 2 MB c/u · acepta I, E, P (REP), N (Nómina) y T (Traslado)
+              Hasta {MAX_ARCHIVOS_LOTE} XML · 2 MB c/u · acepta I, E, P (REP), N (Nómina) y T
+              (Traslado)
             </p>
           </div>
 
           {busy && (
             <div className="flex flex-wrap items-center gap-3">
               <p role="status">
-                {fase === 'preparando' ? `Preparando… ${progreso.hechos} de ${progreso.total}` : `Guardando… ${progreso.hechos} de ${progreso.total}`}
+                {fase === "preparando"
+                  ? `Preparando… ${progreso.hechos} de ${progreso.total}`
+                  : `Guardando… ${progreso.hechos} de ${progreso.total}`}
               </p>
-              <button type="button" className="rounded-lg border border-outline-variant px-3 py-1.5 text-sm font-semibold" onClick={cancelar}>
+              <button
+                type="button"
+                className="rounded-lg border border-outline-variant px-3 py-1.5 text-sm font-semibold"
+                onClick={cancelar}
+              >
                 Cancelar
               </button>
             </div>
           )}
 
-          {cancelado && !busy && <p role="status">Operación cancelada. Se conserva lo ya preparado o guardado hasta ese momento.</p>}
+          {cancelado && !busy && (
+            <p role="status">
+              Operación cancelada. Se conserva lo ya preparado o guardado hasta ese momento.
+            </p>
+          )}
 
           {resultado && (
             <div
-              className={`rounded-lg border p-4 ${resultado.errores || resultado.parciales ? 'border-amber-300 bg-amber-50' : 'border-emerald-200 bg-emerald-50'}`}
+              className={`rounded-lg border p-4 ${resultado.errores || resultado.parciales ? "border-amber-300 bg-amber-50" : "border-emerald-200 bg-emerald-50"}`}
               role="status"
             >
-              <p className="font-semibold">{resultado.errores || resultado.parciales ? 'Lote guardado con errores' : '✓ Lote guardado'}</p>
+              <p className="font-semibold">
+                {resultado.errores || resultado.parciales
+                  ? "Lote guardado con errores"
+                  : "✓ Lote guardado"}
+              </p>
               <p className="mt-1 text-sm">
-                {resultado.importadas} importadas · {resultado.existentes} ya existentes · {resultado.errores} con error · {resultado.parciales} parciales
-                {(resultado.porDestino.ie > 0 || resultado.porDestino.rep > 0 || resultado.porDestino.nomina > 0 || resultado.porDestino.traslado > 0) && (
+                {resultado.importadas} importadas · {resultado.existentes} ya existentes ·{" "}
+                {resultado.errores} con error · {resultado.parciales} parciales
+                {(resultado.porDestino.ie > 0 ||
+                  resultado.porDestino.rep > 0 ||
+                  resultado.porDestino.nomina > 0 ||
+                  resultado.porDestino.traslado > 0) && (
                   <>
-                    {' '}
-                    — Destinos:{' '}
+                    {" "}
+                    — Destinos:{" "}
                     {[
                       resultado.porDestino.ie > 0 ? `${resultado.porDestino.ie} I/E` : null,
                       resultado.porDestino.rep > 0 ? `${resultado.porDestino.rep} REP` : null,
-                      resultado.porDestino.nomina > 0 ? `${resultado.porDestino.nomina} Nómina` : null,
-                      resultado.porDestino.traslado > 0 ? `${resultado.porDestino.traslado} Traslado` : null,
+                      resultado.porDestino.nomina > 0
+                        ? `${resultado.porDestino.nomina} Nómina`
+                        : null,
+                      resultado.porDestino.traslado > 0
+                        ? `${resultado.porDestino.traslado} Traslado`
+                        : null,
                     ]
                       .filter(Boolean)
-                      .join(' · ')}
+                      .join(" · ")}
                   </>
                 )}
-                {resultado.errores || resultado.parciales ? ' — las facturas con error o parciales se conservan abajo para reintentarlas' : ''}
+                {resultado.errores || resultado.parciales
+                  ? " — las facturas con error o parciales se conservan abajo para reintentarlas"
+                  : ""}
               </p>
               <div className="mt-2 flex flex-wrap gap-2">
                 {(resultado.errores > 0 || resultado.parciales > 0) && (
@@ -492,10 +615,15 @@ export function InvoiceImportPanel({
               <div className="-mx-4 border-b border-outline-variant bg-white px-4 py-2 shadow-sm">
                 <div className="flex flex-wrap items-center gap-3">
                   <span className="text-xs">
-                    <strong>{listos.length}</strong> listos · <strong>{errores.length}</strong> con error · {rows.length} seleccionados
+                    <strong>{listos.length}</strong> listos · <strong>{errores.length}</strong> con
+                    error · {rows.length} seleccionados
                   </span>
                   <label className="flex items-center gap-1 text-xs">
-                    <input type="checkbox" checked={soloErrores} onChange={(e) => setSoloErrores(e.target.checked)} />
+                    <input
+                      type="checkbox"
+                      checked={soloErrores}
+                      onChange={(e) => setSoloErrores(e.target.checked)}
+                    />
                     Solo errores
                   </label>
                   {errores.length > 0 && (
@@ -503,25 +631,48 @@ export function InvoiceImportPanel({
                       Descargar errores (CSV)
                     </button>
                   )}
-                  <button className="portfolio-primary ml-auto" disabled={busy || !pending.length || !user} onClick={() => void save()}>
-                    {busy ? 'Guardando…' : `Confirmar importación de ${pending.length} archivo(s)`}
+                  <button
+                    className="portfolio-primary ml-auto"
+                    disabled={busy || !pending.length || !user}
+                    onClick={() => void save()}
+                  >
+                    {busy ? "Guardando…" : `Confirmar importación de ${pending.length} archivo(s)`}
                   </button>
                 </div>
               </div>
 
               {errores.length > 0 && (
-                <div role="status" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs">
+                <div
+                  role="status"
+                  className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs"
+                >
                   <p className="font-semibold">
                     Por qué no entraron {errores.length} de {rows.length} archivos:
                   </p>
-                  <ul className="mt-1 list-disc space-y-0.5 pl-4">
-                    {[...errores.reduce((m, r) => m.set(r.error ?? 'Sin detalle', (m.get(r.error ?? 'Sin detalle') ?? 0) + 1), new Map<string, number>())].map(
-                      ([msg, n]) => (
-                        <li key={msg}>
-                          <strong>{n}</strong> · {msg}
-                        </li>
-                      ),
-                    )}
+                  <ul className="mt-1.5 space-y-2 pl-1">
+                    {agruparErroresImportacion(errores).map((grupo) => (
+                      <li
+                        key={grupo.clave}
+                        className="rounded-md border border-amber-200/80 bg-white/70 px-2.5 py-1.5"
+                      >
+                        <div>
+                          <strong>{grupo.cantidad}</strong> · {grupo.mensaje}
+                        </div>
+                        {grupo.archivosEjemplo.length > 0 && (
+                          <div className="mt-0.5 text-[11px] text-amber-900/75">
+                            Ej.: {grupo.archivosEjemplo.join(", ")}
+                            {grupo.cantidad > grupo.archivosEjemplo.length
+                              ? ` y ${grupo.cantidad - grupo.archivosEjemplo.length} más`
+                              : ""}
+                          </div>
+                        )}
+                        {grupo.sqlHint && (
+                          <div className="mt-1 rounded bg-amber-100/90 px-2 py-1 text-[11px] font-medium text-amber-950">
+                            Solución sugerida: {grupo.sqlHint}
+                          </div>
+                        )}
+                      </li>
+                    ))}
                   </ul>
                 </div>
               )}
@@ -540,7 +691,10 @@ export function InvoiceImportPanel({
                       </div>
                       {r.prepared && (
                         <p>
-                          {[r.prepared.cfdi.series, r.prepared.cfdi.folio].filter(Boolean).join(' ') || 'Sin serie / folio'} · {invoiceDate(r.prepared.cfdi.issue_date)} ·{' '}
+                          {[r.prepared.cfdi.series, r.prepared.cfdi.folio]
+                            .filter(Boolean)
+                            .join(" ") || "Sin serie / folio"}{" "}
+                          · {invoiceDate(r.prepared.cfdi.issue_date)} ·{" "}
                           {r.prepared.cfdi.total_amount} {r.prepared.cfdi.currency}
                         </p>
                       )}
@@ -552,7 +706,9 @@ export function InvoiceImportPanel({
                       {r.rep && <p>Complemento de pago (REP) · {r.rep.uuid}</p>}
                       {r.rawDfnXml && (
                         <p>
-                          Comprobante tipo {r.tipoCfdi === 'N' ? 'N (Nómina)' : 'T (Traslado / Carta Porte)'} · listo para proyectar en DFN.
+                          Comprobante tipo{" "}
+                          {r.tipoCfdi === "N" ? "N (Nómina)" : "T (Traslado / Carta Porte)"} · listo
+                          para proyectar en DFN.
                         </p>
                       )}
                       {r.error && (
@@ -560,20 +716,35 @@ export function InvoiceImportPanel({
                           {r.error}
                         </p>
                       )}
-                      {r.status === 'imported' && <p>Importado con conceptos y relaciones fiscales.</p>}
+                      {r.status === "imported" && (
+                        <p>Importado con conceptos y relaciones fiscales.</p>
+                      )}
                       {r.advertencias?.map((a, k) => (
                         <p key={k} role="status" className="text-amber-800">
                           {a}
                         </p>
                       ))}
-                      {r.status === 'error' && <p>Esta factura no se guardó. Corrige la causa y usa «Reintentar fallidos».</p>}
-                      {r.status === 'repaired' && <p>Conceptos recuperados del mismo XML; sin modificar pagos, estado SAT ni revisión contable.</p>}
-                      {r.status === 'imported_with_pending' && (
-                        <p role="status" className="text-amber-800">
-                          Importado parcial: el documento quedó registrado, pero faltan conceptos o relaciones. Usa «Reintentar fallidos» para completarlo sin volver a subir el XML.
+                      {r.status === "error" && (
+                        <p>
+                          Esta factura no se guardó. Corrige la causa y usa «Reintentar fallidos».
                         </p>
                       )}
-                      {r.status === 'existing' && <p>Ya registrado con la misma huella; se conservó sin cambios.</p>}
+                      {r.status === "repaired" && (
+                        <p>
+                          Conceptos recuperados del mismo XML; sin modificar pagos, estado SAT ni
+                          revisión contable.
+                        </p>
+                      )}
+                      {r.status === "imported_with_pending" && (
+                        <p role="status" className="text-amber-800">
+                          Importado parcial: el documento quedó registrado, pero faltan conceptos o
+                          relaciones. Usa «Reintentar fallidos» para completarlo sin volver a subir
+                          el XML.
+                        </p>
+                      )}
+                      {r.status === "existing" && (
+                        <p>Ya registrado con la misma huella; se conservó sin cambios.</p>
+                      )}
                     </li>
                   ))}
                 </ul>
@@ -581,7 +752,9 @@ export function InvoiceImportPanel({
             </>
           )}
           <p className="text-xs text-on-surface-variant">
-            Revisión estructural local. La autenticidad y el estado SAT requieren una consulta específica. Una nota de crédito importada conserva su relación fiscal; su aplicación operativa se revisa por separado.
+            Revisión estructural local. La autenticidad y el estado SAT requieren una consulta
+            específica. Una nota de crédito importada conserva su relación fiscal; su aplicación
+            operativa se revisa por separado.
           </p>
         </>
       )}
