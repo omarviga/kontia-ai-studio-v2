@@ -185,11 +185,9 @@ export function SupabaseHealthBadge() {
           state === 'CLOSED'
             ? state
             : 'CONNECTING';
-        setRealtimeState(mapped);
-        setSnapshot((prev) => ({
-          ...prev,
-          realtimeState: mapped,
-          status:
+        setRealtimeState((prev) => (prev === mapped ? prev : mapped));
+        setSnapshot((prev) => {
+          const nextStatus =
             prev.checkedAt === null
               ? prev.status
               : derivarEstadoSalud({
@@ -199,8 +197,16 @@ export function SupabaseHealthBadge() {
                   reconciliation: prev.reconciliation,
                   latencyMs: prev.latencyMs,
                   realtimeState: mapped,
-                }),
-        }));
+                });
+          if (prev.realtimeState === mapped && prev.status === nextStatus) {
+            return prev;
+          }
+          return {
+            ...prev,
+            realtimeState: mapped,
+            status: nextStatus,
+          };
+        });
       });
 
     return () => {

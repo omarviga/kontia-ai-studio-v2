@@ -13,7 +13,12 @@ import {
 import { confirmarClasificacion as confirmarClasificacionPersistida } from "../services/contabilidad/clasificacionCfdi";
 import { readInvoiceXml, softCancelCfdiPerEntity } from "../services/invoiceImport";
 import { enrutarYGuardarCfdiXml } from "../services/xml/enrutarCfdiXml";
-import { aprobarDfnsPorEmpresa, type SupabaseLike } from "../services/bandejaInteligente/dfnRepository";
+import {
+  aprobarDfnsPorEmpresa,
+  type SupabaseLike,
+} from "../services/bandejaInteligente/dfnRepository";
+import { generarPolizasBorradorDesdeDfns } from "../services/bandejaInteligente/generarPolizasDesdeDfn";
+import { descargarCsv } from "../lib/csvExport";
 import { extraerXmlDeZip } from "../lib/zipImport";
 import { MAX_BYTES_ZIP } from "../lib/limitesImportacion";
 import { getSupabase } from "../lib/supabase";
@@ -85,8 +90,12 @@ const inputCls =
 
 function esResumenExcepcion(r: DfnResumen): boolean {
   if (r.isCancelled || r.workflowStatus === "REJECTED") return false;
-  if (r.deductibilityStatus === "NO_DEDUCIBLE" || r.deductibilityStatus === "OBSERVADO") return true;
-  if (r.classification?.summary.status === "ambiguous" || r.classification?.summary.status === "review") {
+  if (r.deductibilityStatus === "NO_DEDUCIBLE" || r.deductibilityStatus === "OBSERVADO")
+    return true;
+  if (
+    r.classification?.summary.status === "ambiguous" ||
+    r.classification?.summary.status === "review"
+  ) {
     return true;
   }
   return false;
@@ -139,6 +148,7 @@ export default function BandejaInteligentePage() {
   const [cargandoDetalle, setCargandoDetalle] = useState(false);
   const [importando, setImportando] = useState(false);
   const [procesandoLote, setProcesandoLote] = useState(false);
+  const [generandoPolizas, setGenerandoPolizas] = useState(false);
   const [aprobandoDetalle, setAprobandoDetalle] = useState(false);
   const [cancelando, setCancelando] = useState(false);
   const [motivoCancelacion, setMotivoCancelacion] = useState("");
@@ -173,7 +183,8 @@ export default function BandejaInteligentePage() {
     queryFn: () => listarDfnResumen(orgId, { legalEntityId: entityId || null }),
   });
 
-  const errorCarga = queryError instanceof Error ? queryError.message : queryError ? String(queryError) : "";
+  const errorCarga =
+    queryError instanceof Error ? queryError.message : queryError ? String(queryError) : "";
 
   const pillCounts = useMemo(
     () => ({
@@ -212,12 +223,20 @@ export default function BandejaInteligentePage() {
       }
       return true;
     });
-  }, [resumenes, busqueda, pillEstado, workflow, soloExcepciones, periodo, rfc, tipo, dedu, clasificacion]);
+  }, [
+    resumenes,
+    busqueda,
+    pillEstado,
+    workflow,
+    soloExcepciones,
+    periodo,
+    rfc,
+    tipo,
+    dedu,
+    clasificacion,
+  ]);
 
-  const excepciones = useMemo(
-    () => resumenes.filter((r) => esResumenExcepcion(r)),
-    [resumenes],
-  );
+  const excepciones = useMemo(() => resumenes.filter((r) => esResumenExcepcion(r)), [resumenes]);
 
   const todosVisiblesSeleccionados =
     visibles.length > 0 && visibles.every((r) => selectedIds.has(r.id));
@@ -278,7 +297,9 @@ export default function BandejaInteligentePage() {
     setErrorMensaje("");
 
     if (!orgId || !entityId || !empresaRfc || !user?.id) {
-      setErrorMensaje("Selecciona una organización y empresa activa con RFC antes de ingerir XML o ZIP.");
+      setErrorMensaje(
+        "Selecciona una organización y empresa activa con RFC antes de ingerir XML o ZIP.",
+      );
       return;
     }
 
@@ -319,7 +340,9 @@ export default function BandejaInteligentePage() {
           xmls.push({ name: file.name, xml });
         } catch (err) {
           fallidos++;
-          avisos.push(`${file.name}: ${err instanceof Error ? err.message : "No se pudo leer el XML"}`);
+          avisos.push(
+            `${file.name}: ${err instanceof Error ? err.message : "No se pudo leer el XML"}`,
+          );
         }
       }
 
@@ -502,8 +525,12 @@ export default function BandejaInteligentePage() {
             organizationId: orgId,
             legalEntityId: entityId,
             satGroupingCode: codigoSat,
-            businessContext: ((rama || row.classification?.summary.businessContext || null) as BusinessContext | null),
-            targetSubmodule: ((submodulo || row.classification?.summary.targetSubmodule || null) as TargetSubmodule | null),
+            businessContext: (rama ||
+              row.classification?.summary.businessContext ||
+              null) as BusinessContext | null,
+            targetSubmodule: (submodulo ||
+              row.classification?.summary.targetSubmodule ||
+              null) as TargetSubmodule | null,
             userId: user.id,
           });
           if (res.aplicado) {
@@ -523,7 +550,9 @@ export default function BandejaInteligentePage() {
         `Confirmación en lote: ${confirmados} confirmado(s) · ${omitidos} omitido(s)${fallidos > 0 ? ` · ${fallidos} con error` : ""}.`,
       );
       if (fallidos > 0) {
-        setErrorMensaje(`${fallidos} documento(s) no se pudieron confirmar; revisa los que siguen seleccionados.`);
+        setErrorMensaje(
+          `${fallidos} documento(s) no se pudieron confirmar; revisa los que siguen seleccionados.`,
+        );
       }
     } finally {
       setProcesandoLote(false);
@@ -588,7 +617,8 @@ export default function BandejaInteligentePage() {
       });
       if (res.approvedIds.length === 0) {
         setErrorMensaje(
-          res.errors[0] ?? "El documento no es elegible para aprobación (ya aprobado, contabilizado o cancelado).",
+          res.errors[0] ??
+            "El documento no es elegible para aprobación (ya aprobado, contabilizado o cancelado).",
         );
         return;
       }
@@ -599,6 +629,121 @@ export default function BandejaInteligentePage() {
     } finally {
       setAprobandoDetalle(false);
     }
+  };
+
+  const generarPolizasSeleccionLote = async () => {
+    setErrorMensaje("");
+    setMensaje("");
+    if (!orgId || !entityId || !user?.id) {
+      setErrorMensaje(
+        "Selecciona una organización y empresa activa antes de generar pólizas borrador.",
+      );
+      return;
+    }
+    const ids = [...selectedIds];
+    if (ids.length === 0) return;
+
+    setGenerandoPolizas(true);
+    try {
+      const res = await generarPolizasBorradorDesdeDfns(getSupabase(), {
+        organizationId: orgId,
+        legalEntityId: entityId,
+        entityRfc: empresaRfc,
+        dfnIds: ids,
+        actorId: user.id,
+      });
+      await invalidarTrasImportarCfdi(queryClient);
+      await refetch();
+      if (sel && res.created.some((c) => c.dfnId === sel.id)) {
+        await abrirPersistido(sel.id);
+      }
+      const createdSet = new Set(res.created.map((c) => c.dfnId));
+      setSelectedIds((prev) => new Set([...prev].filter((id) => !createdSet.has(id))));
+      setMensaje(
+        `Pólizas borrador: ${res.created.length} creada(s) · ${res.skipped.length} omitida(s)${res.errors.length > 0 ? ` · ${res.errors.length} con error` : ""}. Nunca se contabilizan automáticamente.`,
+      );
+      if (res.errors.length > 0) {
+        setErrorMensaje(res.errors.slice(0, 3).join(" | "));
+      } else if (res.created.length === 0 && res.skipped.length > 0) {
+        setErrorMensaje(res.skipped[0].reason);
+      }
+    } finally {
+      setGenerandoPolizas(false);
+    }
+  };
+
+  const generarPolizaActual = async () => {
+    if (!sel) return;
+    setErrorMensaje("");
+    setMensaje("");
+    if (!orgId || !entityId || !user?.id) {
+      setErrorMensaje("Falta la empresa activa o sesión para generar la póliza borrador.");
+      return;
+    }
+    setGenerandoPolizas(true);
+    try {
+      const res = await generarPolizasBorradorDesdeDfns(getSupabase(), {
+        organizationId: orgId,
+        legalEntityId: entityId,
+        entityRfc: empresaRfc,
+        dfnIds: [sel.id],
+        actorId: user.id,
+      });
+      if (res.created.length === 0) {
+        setErrorMensaje(
+          res.errors[0] ??
+            res.skipped[0]?.reason ??
+            "No se pudo generar la póliza borrador para este DFN.",
+        );
+        return;
+      }
+      const c = res.created[0];
+      await invalidarTrasImportarCfdi(queryClient);
+      await refetch();
+      await abrirPersistido(sel.id);
+      setMensaje(
+        `Póliza borrador #${c.entryNumber} (${c.entryType}) creada para revisión del contador.`,
+      );
+    } finally {
+      setGenerandoPolizas(false);
+    }
+  };
+
+  const exportarCsvVisibles = () => {
+    const encabezados = [
+      "Fecha",
+      "UUID",
+      "RFC emisor",
+      "Emisor",
+      "RFC receptor",
+      "Tipo",
+      "Total",
+      "Moneda",
+      "Clasificación",
+      "Deducibilidad",
+      "Estado",
+      "Cancelado",
+    ];
+    const filas = visibles.map((r) => [
+      (r.issueDate ?? r.createdAt ?? "").slice(0, 10),
+      r.uuid,
+      r.issuerRfc,
+      r.issuerName ?? "",
+      r.receiverRfc ?? "",
+      r.cfdiType,
+      r.total,
+      r.currency,
+      r.classification?.summary.confirmedSatGroupingCode ??
+        r.classification?.summary.satGroupingCode ??
+        r.classification?.summary.suggestedCategory ??
+        "",
+      r.deductibilityStatus ?? "",
+      ETIQUETAS[r.workflowStatus as WorkflowStatus] ?? r.workflowStatus,
+      r.isCancelled ? "Sí" : "No",
+    ]);
+    const sufijo = periodo || new Date().toISOString().slice(0, 10);
+    const slugRfc = (empresaRfc || "empresa").replace(/[^a-zA-Z0-9_-]/g, "");
+    descargarCsv(`buzon-dfn-${slugRfc}-${sufijo}.csv`, encabezados, filas);
   };
 
   const resumenClasif = (c: DfnResumen["classification"]) => {
@@ -642,7 +787,9 @@ export default function BandejaInteligentePage() {
             )}
             <label
               className={`inline-flex h-8 cursor-pointer items-center whitespace-nowrap rounded-lg bg-primary px-3 text-[12px] font-semibold text-on-primary ${
-                importando || !entityId || Boolean(configError) ? "pointer-events-none opacity-60" : ""
+                importando || !entityId || Boolean(configError)
+                  ? "pointer-events-none opacity-60"
+                  : ""
               }`}
             >
               {importando ? "Ingiriendo…" : "Ingerir XML / ZIP"}
@@ -663,14 +810,22 @@ export default function BandejaInteligentePage() {
       />
 
       {configError && (
-        <div role="alert" className="rounded-xl border border-error/30 bg-error-container px-4 py-3 font-body-sm text-on-error-container">
-          {configError}. Configura tus credenciales de Supabase para leer e importar documentos DFN reales.
+        <div
+          role="alert"
+          className="rounded-xl border border-error/30 bg-error-container px-4 py-3 font-body-sm text-on-error-container"
+        >
+          {configError}. Configura tus credenciales de Supabase para leer e importar documentos DFN
+          reales.
         </div>
       )}
 
       {!configError && !entityId && (
-        <div role="status" className="rounded-xl border border-outline-variant bg-surface-container-low px-4 py-3 font-body-sm text-on-surface-variant">
-          Selecciona una empresa activa en el encabezado para consultar sus documentos fiscales e ingerir XML.
+        <div
+          role="status"
+          className="rounded-xl border border-outline-variant bg-surface-container-low px-4 py-3 font-body-sm text-on-surface-variant"
+        >
+          Selecciona una empresa activa en el encabezado para consultar sus documentos fiscales e
+          ingerir XML.
         </div>
       )}
 
@@ -773,12 +928,18 @@ export default function BandejaInteligentePage() {
       </div>
 
       {mensaje && (
-        <p role="status" className="rounded-lg border border-success/30 bg-success-container px-3 py-2 font-body-sm text-on-success-container">
+        <p
+          role="status"
+          className="rounded-lg border border-success/30 bg-success-container px-3 py-2 font-body-sm text-on-success-container"
+        >
           {mensaje}
         </p>
       )}
       {errorMensaje && (
-        <p role="alert" className="rounded-lg border border-error/30 bg-error-container px-3 py-2 font-body-sm text-on-error-container">
+        <p
+          role="alert"
+          className="rounded-lg border border-error/30 bg-error-container px-3 py-2 font-body-sm text-on-error-container"
+        >
           {errorMensaje}
         </p>
       )}
@@ -793,7 +954,10 @@ export default function BandejaInteligentePage() {
         </p>
       )}
 
-      <PanelReglasFaltantes organizationId={orgId || undefined} legalEntityId={entityId || undefined} />
+      <PanelReglasFaltantes
+        organizationId={orgId || undefined}
+        legalEntityId={entityId || undefined}
+      />
 
       {excepciones.length > 0 && (
         <Panel>
@@ -812,9 +976,7 @@ export default function BandejaInteligentePage() {
                 >
                   {r.issuerName || r.uuid.slice(0, 8)}
                 </button>
-                <span className="text-on-surface-variant">
-                  — {motivosResumen(r).join(" · ")}
-                </span>
+                <span className="text-on-surface-variant">— {motivosResumen(r).join(" · ")}</span>
               </li>
             ))}
           </ul>
@@ -826,9 +988,23 @@ export default function BandejaInteligentePage() {
           <PanelHeader
             title="Documentos fiscales (DFN)"
             description={`${visibles.length} de ${resumenes.length} en la empresa activa`}
+            actions={
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={visibles.length === 0}
+                onClick={exportarCsvVisibles}
+              >
+                Exportar CSV ({visibles.length})
+              </Button>
+            }
           />
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-outline-variant/60 px-5 py-3">
-            <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filtrar por estado DFN">
+            <div
+              className="flex flex-wrap gap-1.5"
+              role="group"
+              aria-label="Filtrar por estado DFN"
+            >
               {(
                 [
                   { key: "todos", label: `Todos (${pillCounts.todos})` },
@@ -884,12 +1060,25 @@ export default function BandejaInteligentePage() {
                 <Button
                   size="sm"
                   variant="primary"
-                  disabled={procesandoLote || !entityId || Boolean(configError)}
+                  disabled={procesandoLote || generandoPolizas || !entityId || Boolean(configError)}
                   onClick={() => void aprobarSeleccionLote()}
                 >
                   {procesandoLote ? "Procesando…" : "Aprobar selección"}
                 </Button>
-                <Button size="sm" variant="ghost" disabled={procesandoLote} onClick={clearSelection}>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={procesandoLote || generandoPolizas || !entityId || Boolean(configError)}
+                  onClick={() => void generarPolizasSeleccionLote()}
+                >
+                  {generandoPolizas ? "Generando…" : "Generar pólizas borrador"}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={procesandoLote || generandoPolizas}
+                  onClick={clearSelection}
+                >
                   Limpiar selección
                 </Button>
               </div>
@@ -1021,7 +1210,8 @@ export default function BandejaInteligentePage() {
             )}
             {!cargandoDetalle && !sel && (
               <p className="font-body-sm text-on-surface-variant">
-                Selecciona un CFDI para ver explicabilidad, línea de tiempo, borrador y acciones reales por empresa.
+                Selecciona un CFDI para ver explicabilidad, línea de tiempo, borrador y acciones
+                reales por empresa.
               </p>
             )}
             {!cargandoDetalle &&
@@ -1040,8 +1230,10 @@ export default function BandejaInteligentePage() {
                         <br />
                         Estado SAT empresa: <strong>{sel.satMetadata.satStatus}</strong>
                         <br />
-                        Decisión: {s.satGroupingCode ?? s.suggestedCategory ?? "Sin clasificar"} ·{" "}
-                        {s.status} ({Math.round(s.confidence * 100)}%) — confirma o corrige, nunca es automática.
+                        Decisión: {s.satGroupingCode ??
+                          s.suggestedCategory ??
+                          "Sin clasificar"} · {s.status} ({Math.round(s.confidence * 100)}%) —
+                        confirma o corrige, nunca es automática.
                       </p>
                     </div>
 
@@ -1065,7 +1257,8 @@ export default function BandejaInteligentePage() {
                         <div className="mt-1 flex flex-wrap items-center gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 font-body-sm">
                           <span>
                             Modo sombra: sugerencia orientativa{" "}
-                            <strong className="font-mono">{s.shadowSatGroupingCode}</strong>. Valida antes de confirmar.
+                            <strong className="font-mono">{s.shadowSatGroupingCode}</strong>. Valida
+                            antes de confirmar.
                           </span>
                           <Button
                             size="sm"
@@ -1142,11 +1335,7 @@ export default function BandejaInteligentePage() {
                         </label>
                       </div>
                       <div className="mt-2 flex flex-wrap items-center gap-2">
-                        <Button
-                          size="sm"
-                          variant="primary"
-                          onClick={() => void confirmar()}
-                        >
+                        <Button size="sm" variant="primary" onClick={() => void confirmar()}>
                           Confirmar clasificación
                         </Button>
                         {!sel.satMetadata.isCancelled &&
@@ -1156,10 +1345,26 @@ export default function BandejaInteligentePage() {
                             <Button
                               size="sm"
                               variant="secondary"
-                              disabled={aprobandoDetalle || !entityId || Boolean(configError)}
+                              disabled={
+                                aprobandoDetalle ||
+                                generandoPolizas ||
+                                !entityId ||
+                                Boolean(configError)
+                              }
                               onClick={() => void aprobarActual()}
                             >
                               {aprobandoDetalle ? "Aprobando…" : "Aprobar"}
+                            </Button>
+                          )}
+                        {!sel.satMetadata.isCancelled &&
+                          sel.workflow.currentStatus === "APPROVED" && (
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              disabled={generandoPolizas || !entityId || Boolean(configError)}
+                              onClick={() => void generarPolizaActual()}
+                            >
+                              {generandoPolizas ? "Generando…" : "Generar póliza borrador"}
                             </Button>
                           )}
                       </div>
@@ -1262,7 +1467,8 @@ export default function BandejaInteligentePage() {
                         Cancelación lógica por empresa
                       </h3>
                       <p className="font-body-sm text-on-surface-variant">
-                        Marca este comprobante como cancelado solo para la empresa activa. No elimina registros ni afecta a la contraparte en operaciones interempresa.
+                        Marca este comprobante como cancelado solo para la empresa activa. No
+                        elimina registros ni afecta a la contraparte en operaciones interempresa.
                       </p>
                       <input
                         className={`${inputCls} w-full`}

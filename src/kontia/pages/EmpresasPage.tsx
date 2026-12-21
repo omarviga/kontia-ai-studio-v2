@@ -23,6 +23,7 @@ import { getSupabase } from "@/kontia/lib/supabase";
 import { Button } from "@/kontia/components/ui/button";
 import { Page, PageHeader } from "@/kontia/components/ui/page";
 import { Panel, PanelBody } from "@/kontia/components/ui/panel";
+import { CsfImporterPanel } from "@/kontia/components/csf/CsfImporterPanel";
 
 type Empresa = {
   id: string;
@@ -61,7 +62,7 @@ function fecha(iso: string): string {
 }
 
 export default function EmpresasPage() {
-  const { activeOrganization, activeRole } = useAuth();
+  const { activeOrganization, activeLegalEntity, activeRole } = useAuth();
   const navigate = useNavigate();
   const org = activeOrganization?.id ?? null;
   const puedeCrear = ["owner", "admin"].includes(activeRole ?? "");
@@ -120,6 +121,14 @@ export default function EmpresasPage() {
             </span>
           )
         }
+      />
+
+      <CsfImporterPanel
+        organizationId={org}
+        legalEntityId={activeLegalEntity?.id ?? null}
+        destinoInicial="empresa"
+        titulo="Importar y sincronizar Constancias de Situación Fiscal (CSF)"
+        onSynced={() => void empresas.refetch()}
       />
 
       <Panel>

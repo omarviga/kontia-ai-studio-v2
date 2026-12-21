@@ -11,13 +11,13 @@
  * La pantalla NO presenta declaraciones: registra el estado y exige evidencia. Es el tablero
  * operativo que evita llegar al día 17 sin saber qué falta.
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
-import { useAuth } from '@/kontia/contexts/AuthContext';
-import { getSupabase } from '@/kontia/lib/supabase';
-import { cargarEmpresasYActiva } from '@/kontia/hooks/useActiveEntity';
-import { Badge } from '@/kontia/components/ui/badge';
-import { Button } from '@/kontia/components/ui/button';
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
+import { useAuth } from "@/kontia/contexts/AuthContext";
+import { getSupabase } from "@/kontia/lib/supabase";
+import { cargarEmpresasYActiva } from "@/kontia/hooks/useActiveEntity";
+import { Badge } from "@/kontia/components/ui/badge";
+import { Button } from "@/kontia/components/ui/button";
 import {
   Table,
   TableBody,
@@ -25,7 +25,7 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from '@/kontia/components/ui/table';
+} from "@/kontia/components/ui/table";
 import {
   cambiarEstadoObligacion,
   construirObligacionAnual,
@@ -40,14 +40,14 @@ import {
   resumenObligaciones,
   type EstadoObligacion,
   type ObligacionRow,
-} from '@/kontia/services/obligacionesService';
-import { evaluarDependencias, type Regimen } from '@/kontia/services/calendarioFiscalService';
+} from "@/kontia/services/obligacionesService";
+import { evaluarDependencias, type Regimen } from "@/kontia/services/calendarioFiscalService";
 import {
   esMigracionEvidenciaPendiente,
   listarEvidenciasPeriodo,
   type ObligacionEvidencia,
-} from '@/kontia/services/obligacionEvidenciaService';
-import { ExpedienteObligacionModal } from '@/kontia/components/obligaciones/ExpedienteObligacionModal';
+} from "@/kontia/services/obligacionEvidenciaService";
+import { ExpedienteObligacionModal } from "@/kontia/components/obligaciones/ExpedienteObligacionModal";
 import {
   aCentavos,
   acumularIngresosYDeducciones,
@@ -62,83 +62,87 @@ import {
   type CalculoIva,
   type CalculoIsr,
   type CuentaFiscal,
-} from '@/kontia/services/calculoImpuestosService';
-import { calcularBalanza } from '@/kontia/services/contabilidad/calcularBalanza';
-import { cargarDatosContables } from '@/kontia/services/contabilidad/cargarDatosContables';
+} from "@/kontia/services/calculoImpuestosService";
+import { calcularBalanza } from "@/kontia/services/contabilidad/calcularBalanza";
+import { cargarDatosContables } from "@/kontia/services/contabilidad/cargarDatosContables";
 import {
   cargarAnalisisRetenciones,
   persistirRetencionesSugeridas,
   type AnalisisRetencionesPeriodo,
   type EstadoConciliacionRetencion,
   type ImpuestoRetencion,
-} from '@/kontia/services/retencionesService';
-import { PreCierreMultiempresaPanel } from '@/kontia/components/cierre/PreCierreMultiempresaPanel';
+} from "@/kontia/services/retencionesService";
+import { PreCierreMultiempresaPanel } from "@/kontia/components/cierre/PreCierreMultiempresaPanel";
+import { CsfImporterPanel } from "@/kontia/components/csf/CsfImporterPanel";
 
 const INPUT =
-  'w-full rounded-lg border border-outline-variant bg-surface-container-lowest px-2 py-1.5 font-body-sm text-on-surface focus:outline-none focus:ring-1 focus:ring-primary';
+  "w-full rounded-lg border border-outline-variant bg-surface-container-lowest px-2 py-1.5 font-body-sm text-on-surface focus:outline-none focus:ring-1 focus:ring-primary";
 
-type AccionTipo = 'calculada' | 'revisada' | 'presentada' | 'pagada' | 'no_aplica' | 'pendiente';
+type AccionTipo = "calculada" | "revisada" | "presentada" | "pagada" | "no_aplica" | "pendiente";
 
 const ETIQUETA_ACCION: Record<AccionTipo, string> = {
-  calculada: 'Registrar cálculo',
-  revisada: 'Marcar revisada',
-  presentada: 'Presentar (acuse)',
-  pagada: 'Registrar pago',
-  no_aplica: 'No aplica',
-  pendiente: 'Reabrir',
+  calculada: "Registrar cálculo",
+  revisada: "Marcar revisada",
+  presentada: "Presentar (acuse)",
+  pagada: "Registrar pago",
+  no_aplica: "No aplica",
+  pendiente: "Reabrir",
 };
 
 const SIGUIENTE: Partial<Record<EstadoObligacion, AccionTipo>> = {
-  pendiente: 'calculada',
-  calculada: 'revisada',
-  revisada: 'presentada',
-  presentada: 'pagada',
+  pendiente: "calculada",
+  calculada: "revisada",
+  revisada: "presentada",
+  presentada: "pagada",
 };
 
-const VARIANTE_ESTADO: Record<EstadoObligacion, 'success' | 'warning' | 'danger' | 'info' | 'neutral'> = {
-  pendiente: 'neutral',
-  calculada: 'info',
-  revisada: 'warning',
-  presentada: 'success',
-  pagada: 'success',
-  no_aplica: 'neutral',
+const VARIANTE_ESTADO: Record<
+  EstadoObligacion,
+  "success" | "warning" | "danger" | "info" | "neutral"
+> = {
+  pendiente: "neutral",
+  calculada: "info",
+  revisada: "warning",
+  presentada: "success",
+  pagada: "success",
+  no_aplica: "neutral",
 };
 
-const VARIANTE_VENCIMIENTO: Record<string, 'danger' | 'warning' | 'danger' | 'neutral'> = {
-  vencida: 'danger',
-  vence_hoy: 'danger',
-  proxima: 'warning',
-  en_plazo: 'neutral',
+const VARIANTE_VENCIMIENTO: Record<string, "danger" | "warning" | "danger" | "neutral"> = {
+  vencida: "danger",
+  vence_hoy: "danger",
+  proxima: "warning",
+  en_plazo: "neutral",
 };
 
 const TEXTO_VENCIMIENTO: Record<string, string> = {
-  vencida: 'Vencida',
-  vence_hoy: 'Vence hoy',
-  proxima: 'Próxima',
-  en_plazo: 'En plazo',
+  vencida: "Vencida",
+  vence_hoy: "Vence hoy",
+  proxima: "Próxima",
+  en_plazo: "En plazo",
 };
 
 const ETIQUETA_RETENCION: Record<EstadoConciliacionRetencion, string> = {
-  consistente: 'Consistente',
-  faltante: 'Faltante',
-  exceso: 'Exceso',
-  indeterminado: 'Revisar',
-  no_aplica: 'No aplica',
+  consistente: "Consistente",
+  faltante: "Faltante",
+  exceso: "Exceso",
+  indeterminado: "Revisar",
+  no_aplica: "No aplica",
 };
 
 const VARIANTE_RETENCION: Record<
   EstadoConciliacionRetencion,
-  'success' | 'warning' | 'danger' | 'info' | 'neutral'
+  "success" | "warning" | "danger" | "info" | "neutral"
 > = {
-  consistente: 'success',
-  faltante: 'danger',
-  exceso: 'warning',
-  indeterminado: 'warning',
-  no_aplica: 'neutral',
+  consistente: "success",
+  faltante: "danger",
+  exceso: "warning",
+  indeterminado: "warning",
+  no_aplica: "neutral",
 };
 
 const esCumplida = (s: EstadoObligacion): boolean =>
-  s === 'presentada' || s === 'pagada' || s === 'no_aplica';
+  s === "presentada" || s === "pagada" || s === "no_aplica";
 
 export function ObligacionesPage() {
   const { activeOrganization, user } = useAuth();
@@ -146,13 +150,21 @@ export function ObligacionesPage() {
   // Deep link: /obligaciones?periodo=2026-03
   const [searchParams] = useSearchParams();
   const [periodo, setPeriodo] = useState(() => {
-    const param = searchParams.get('periodo');
-    return param && /^\d{4}-\d{2}$/.test(param) ? param : new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Mexico_City', year: 'numeric', month: '2-digit' }).format(new Date()).slice(0, 7);
+    const param = searchParams.get("periodo");
+    return param && /^\d{4}-\d{2}$/.test(param)
+      ? param
+      : new Intl.DateTimeFormat("en-CA", {
+          timeZone: "America/Mexico_City",
+          year: "numeric",
+          month: "2-digit",
+        })
+          .format(new Date())
+          .slice(0, 7);
   });
   const [entidad, setEntidad] = useState<{ id: string; rfc: string } | null>(null);
   /** Estado del domicilio fiscal (client_profiles): ajusta el vencimiento del ISN. */
   const [estado, setEstado] = useState<string | null>(null);
-  const [regimen, setRegimen] = useState<Regimen>('601');
+  const [regimen, setRegimen] = useState<Regimen>("601");
   const [incluirNomina, setIncluirNomina] = useState(false);
   const [rows, setRows] = useState<ObligacionRow[]>([]);
   /** Declaración anual del ejercicio: no depende del mes seleccionado. */
@@ -174,7 +186,7 @@ export function ObligacionesPage() {
   /** Cálculo sugerido desde la balanza (IVA Opción C; ISR Opción A con coeficiente anterior). */
   const [calculo, setCalculo] = useState<{
     obligacion: ObligacionRow;
-    tipo: 'iva' | 'isr';
+    tipo: "iva" | "isr";
     iva?: CalculoIva;
     isr?: CalculoIsr;
     sugerido: string;
@@ -197,8 +209,17 @@ export function ObligacionesPage() {
     cargando: boolean;
   } | null>(null);
 
-  const hoy = useMemo(() => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Mexico_City', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()), []);
-  const [anio, mes] = useMemo(() => periodo.split('-').map(Number), [periodo]);
+  const hoy = useMemo(
+    () =>
+      new Intl.DateTimeFormat("en-CA", {
+        timeZone: "America/Mexico_City",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+      }).format(new Date()),
+    [],
+  );
+  const [anio, mes] = useMemo(() => periodo.split("-").map(Number), [periodo]);
 
   const cargar = useCallback(async () => {
     if (!orgId) return;
@@ -216,37 +237,37 @@ export function ObligacionesPage() {
       }
       setEntidad({ id: ent.id, rfc: ent.rfc });
       const { data: perfil } = await sb
-        .from('client_profiles')
-        .select('state')
-        .eq('organization_id', orgId)
-        .eq('legal_entity_id', String(ent.id))
+        .from("client_profiles")
+        .select("state")
+        .eq("organization_id", orgId)
+        .eq("legal_entity_id", String(ent.id))
         .maybeSingle();
       setEstado(perfil?.state ? String(perfil.state) : null);
 
       // Régimen vigente del contribuyente en el período. La fuente de verdad es
       // `tax_registrations`; `legal_entities.tax_regime` quedó como referencia histórica.
-      const inicioPeriodo = `${anio}-${String(mes).padStart(2, '0')}-01`;
+      const inicioPeriodo = `${anio}-${String(mes).padStart(2, "0")}-01`;
       const finPeriodo = new Date(Date.UTC(anio, mes, 0)).toISOString().slice(0, 10);
       const { data: registros, error: errRegistros } = await sb
-        .from('tax_registrations')
-        .select('regime_code, review_status, valid_from, valid_to')
-        .eq('organization_id', orgId)
-        .eq('legal_entity_id', String(ent.id))
-        .order('valid_from', { ascending: false });
+        .from("tax_registrations")
+        .select("regime_code, review_status, valid_from, valid_to")
+        .eq("organization_id", orgId)
+        .eq("legal_entity_id", String(ent.id))
+        .order("valid_from", { ascending: false });
       if (!errRegistros && registros) {
         const vigentes = registros.filter(
           (r) =>
             String(r.valid_from) <= finPeriodo &&
             (!r.valid_to || String(r.valid_to) >= inicioPeriodo) &&
-            r.review_status !== 'rechazada'
+            r.review_status !== "rechazada",
         );
         const candidato =
-          vigentes.find((r) => r.review_status === 'confirmada') ??
+          vigentes.find((r) => r.review_status === "confirmada") ??
           vigentes[0] ??
-          registros.find((r) => r.review_status === 'confirmada') ??
+          registros.find((r) => r.review_status === "confirmada") ??
           registros[0];
-        const codigo = String(candidato?.regime_code ?? '601');
-        setRegimen(codigo === '601' || codigo === '612' || codigo === '626' ? codigo : '601');
+        const codigo = String(candidato?.regime_code ?? "601");
+        setRegimen(codigo === "601" || codigo === "612" || codigo === "626" ? codigo : "601");
       }
 
       const filas = await listarObligaciones({
@@ -308,8 +329,13 @@ export function ObligacionesPage() {
   const resumen = useMemo(() => resumenObligaciones(rows, hoy), [rows, hoy]);
   const anualDef = useMemo(() => construirObligacionAnual({ anio, regimen }), [anio, regimen]);
   const bloqueosAnual = useMemo(
-    () => evaluarDependencias({ key: 'declaracion_anual', estados: {}, mesesCerrados: mesesCerrados ?? 0 }),
-    [mesesCerrados]
+    () =>
+      evaluarDependencias({
+        key: "declaracion_anual",
+        estados: {},
+        mesesCerrados: mesesCerrados ?? 0,
+      }),
+    [mesesCerrados],
   );
   const evidenciasPorObligacion = useMemo(() => {
     const mapa: Record<string, ObligacionEvidencia[]> = {};
@@ -334,7 +360,7 @@ export function ObligacionesPage() {
       setAviso(
         r.creada
           ? `Declaración anual ${anio} creada. Se gestiona en el tablero de diciembre.`
-          : 'La declaración anual de este ejercicio ya estaba generada.'
+          : "La declaración anual de este ejercicio ya estaba generada.",
       );
     } catch (e) {
       setError((e as Error).message);
@@ -359,8 +385,8 @@ export function ObligacionesPage() {
       });
       setAviso(
         r.creadas === 0
-          ? 'Las obligaciones del período ya estaban generadas.'
-          : `${r.creadas} obligación(es) creadas para ${periodo} · régimen ${regimen}.`
+          ? "Las obligaciones del período ya estaban generadas."
+          : `${r.creadas} obligación(es) creadas para ${periodo} · régimen ${regimen}.`,
       );
       await cargar();
     } catch (e) {
@@ -372,21 +398,21 @@ export function ObligacionesPage() {
     if (!orgId || !accion) return;
     setError(null);
     try {
-      const monto = accion.monto.trim() === '' ? null : Number(accion.monto);
+      const monto = accion.monto.trim() === "" ? null : Number(accion.monto);
       if (monto !== null && (Number.isNaN(monto) || monto < 0)) {
-        setError('El importe debe ser un número mayor o igual a cero.');
+        setError("El importe debe ser un número mayor o igual a cero.");
         return;
       }
       await cambiarEstadoObligacion({
         id: accion.id,
         organizationId: orgId,
         estado: accion.tipo,
-        calculatedAmount: accion.tipo === 'calculada' ? monto : undefined,
-        presentedAmount: accion.tipo === 'presentada' ? monto : undefined,
-        paidAmount: accion.tipo === 'pagada' ? monto : undefined,
-        acuseRef: accion.tipo === 'presentada' ? accion.valor : undefined,
-        comprobanteRef: accion.tipo === 'pagada' ? accion.valor : undefined,
-        noAplicaMotivo: accion.tipo === 'no_aplica' ? accion.valor : undefined,
+        calculatedAmount: accion.tipo === "calculada" ? monto : undefined,
+        presentedAmount: accion.tipo === "presentada" ? monto : undefined,
+        paidAmount: accion.tipo === "pagada" ? monto : undefined,
+        acuseRef: accion.tipo === "presentada" ? accion.valor : undefined,
+        comprobanteRef: accion.tipo === "pagada" ? accion.valor : undefined,
+        noAplicaMotivo: accion.tipo === "no_aplica" ? accion.valor : undefined,
       });
       setAviso(`Obligación actualizada a «${ETIQUETAS_ESTADO[accion.tipo]}».`);
       setAccion(null);
@@ -398,11 +424,11 @@ export function ObligacionesPage() {
 
   const abrirCalculoSugerido = async (o: ObligacionRow) => {
     if (!orgId || !entidad) return;
-    const tipo: 'iva' | 'isr' | null =
-      o.obligationKey === 'iva_mensual'
-        ? 'iva'
-        : o.obligationKey === 'isr_provisional'
-          ? 'isr'
+    const tipo: "iva" | "isr" | null =
+      o.obligationKey === "iva_mensual"
+        ? "iva"
+        : o.obligationKey === "isr_provisional"
+          ? "isr"
           : null;
     if (!tipo) return;
     setError(null);
@@ -410,25 +436,28 @@ export function ObligacionesPage() {
     setCalculo({
       obligacion: o,
       tipo,
-      sugerido: '',
-      importe: '',
+      sugerido: "",
+      importe: "",
       stale: false,
       cargando: true,
-      retencionManual: '0.00',
+      retencionManual: "0.00",
     });
     try {
       const datos = await cargarDatosContables(entidad.id);
-      const desde = `${anio}-${String(mes).padStart(2, '0')}-01`;
+      const desde = `${anio}-${String(mes).padStart(2, "0")}-01`;
       const hasta = new Date(Date.UTC(anio, mes, 0)).toISOString().slice(0, 10);
       const filasMes = calcularBalanza(datos, { desde, hasta }).filas;
-      if (tipo === 'iva') {
+      if (tipo === "iva") {
         const saldoFavorAnterior = await obtenerSaldoAFavorIvaAnterior({
           organizationId: orgId,
           legalEntityId: entidad.id,
           anio,
           mes,
         });
-        const iva = calcularIvaSugerido({ filas: filasMes, saldoAFavorAnteriorCentavos: saldoFavorAnterior });
+        const iva = calcularIvaSugerido({
+          filas: filasMes,
+          saldoAFavorAnteriorCentavos: saldoFavorAnterior,
+        });
         const sugeridoCentavos = iva.aCargoCentavos > 0 ? iva.aCargoCentavos : 0;
         const sugeridoTexto = deCentavos(sugeridoCentavos).toFixed(2);
         setCalculo({
@@ -439,7 +468,7 @@ export function ObligacionesPage() {
           importe: sugeridoTexto,
           stale: calculoDesactualizado(o.calculationHash, iva.hash),
           cargando: false,
-          retencionManual: '0.00',
+          retencionManual: "0.00",
           ivaFilas: filasMes,
           saldoFavorCentavos: saldoFavorAnterior,
         });
@@ -461,7 +490,7 @@ export function ObligacionesPage() {
           importe: sugeridoTexto,
           stale: calculoDesactualizado(o.calculationHash, isr.hash),
           cargando: false,
-          retencionManual: '0.00',
+          retencionManual: "0.00",
         });
       }
     } catch (e) {
@@ -473,10 +502,10 @@ export function ObligacionesPage() {
   const abrirRetenciones = async (o: ObligacionRow) => {
     if (!orgId || !entidad) return;
     const impuesto: ImpuestoRetencion | null =
-      o.obligationKey === 'retenciones_iva'
-        ? 'IVA'
-        : o.obligationKey === 'retenciones_isr'
-          ? 'ISR'
+      o.obligationKey === "retenciones_iva"
+        ? "IVA"
+        : o.obligationKey === "retenciones_isr"
+          ? "ISR"
           : null;
     if (!impuesto) return;
     setError(null);
@@ -485,8 +514,8 @@ export function ObligacionesPage() {
       obligacion: o,
       impuesto,
       analisis: null,
-      sugerido: '',
-      importe: '',
+      sugerido: "",
+      importe: "",
       stale: false,
       cargando: true,
     });
@@ -498,7 +527,7 @@ export function ObligacionesPage() {
         mes,
       });
       const esperadoCentavos =
-        impuesto === 'IVA'
+        impuesto === "IVA"
           ? analisis.resumen.esperadoIvaCentavos
           : analisis.resumen.esperadoIsrCentavos;
       const sugerido = deCentavos(esperadoCentavos).toFixed(2);
@@ -521,13 +550,13 @@ export function ObligacionesPage() {
     if (!retencion?.analisis || !orgId || !entidad || !user) return;
     setError(null);
     try {
-      if (!['pendiente', 'calculada'].includes(retencion.obligacion.status)) {
+      if (!["pendiente", "calculada"].includes(retencion.obligacion.status)) {
         throw new Error(
-          'La obligación no está abierta: reábrela desde la tabla antes de registrar el importe.'
+          "La obligación no está abierta: reábrela desde la tabla antes de registrar el importe.",
         );
       }
       const centavos = aCentavos(retencion.importe);
-      if (centavos < 0) throw new Error('El importe debe ser mayor o igual a cero.');
+      if (centavos < 0) throw new Error("El importe debe ser mayor o igual a cero.");
       const ajustado = centavos !== aCentavos(retencion.sugerido);
       await persistirRetencionesSugeridas({
         organizationId: orgId,
@@ -541,8 +570,8 @@ export function ObligacionesPage() {
       });
       setAviso(
         ajustado
-          ? 'Retenciones ajustadas y registradas con evidencia en auditoría.'
-          : 'Retenciones sugeridas registradas con evidencia en auditoría.'
+          ? "Retenciones ajustadas y registradas con evidencia en auditoría."
+          : "Retenciones sugeridas registradas con evidencia en auditoría.",
       );
       setRetencion(null);
       await cargar();
@@ -552,39 +581,39 @@ export function ObligacionesPage() {
   };
 
   const actualizarRetencionIva = (valor: string) => {
-  if (!calculo || calculo.tipo !== 'iva' || !calculo.ivaFilas) return;
-  try {
-    const centavos = aCentavos(valor === '' ? '0' : valor);
-    const iva = calcularIvaSugerido({
-      filas: calculo.ivaFilas,
-      saldoAFavorAnteriorCentavos: calculo.saldoFavorCentavos ?? 0,
-      retenidoCentavos: centavos,
-    });
-    const sugerido = deCentavos(Math.max(0, iva.aCargoCentavos)).toFixed(2);
-    setCalculo({
-      ...calculo,
-      iva,
-      sugerido,
-      importe: sugerido,
-      retencionManual: valor,
-      stale: calculoDesactualizado(calculo.obligacion.calculationHash, iva.hash),
-    });
-    setError(null);
-  } catch (e) {
-    setError((e as Error).message);
-  }
-};
+    if (!calculo || calculo.tipo !== "iva" || !calculo.ivaFilas) return;
+    try {
+      const centavos = aCentavos(valor === "" ? "0" : valor);
+      const iva = calcularIvaSugerido({
+        filas: calculo.ivaFilas,
+        saldoAFavorAnteriorCentavos: calculo.saldoFavorCentavos ?? 0,
+        retenidoCentavos: centavos,
+      });
+      const sugerido = deCentavos(Math.max(0, iva.aCargoCentavos)).toFixed(2);
+      setCalculo({
+        ...calculo,
+        iva,
+        sugerido,
+        importe: sugerido,
+        retencionManual: valor,
+        stale: calculoDesactualizado(calculo.obligacion.calculationHash, iva.hash),
+      });
+      setError(null);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
 
-const confirmarCalculoSugerido = async () => {
+  const confirmarCalculoSugerido = async () => {
     if (!calculo || !orgId || !entidad || !user) return;
     setError(null);
     try {
       const centavos = aCentavos(calculo.importe);
-      const base = calculo.tipo === 'iva' ? calculo.iva : calculo.isr;
-      if (!base) throw new Error('No hay cálculo que registrar.');
+      const base = calculo.tipo === "iva" ? calculo.iva : calculo.isr;
+      if (!base) throw new Error("No hay cálculo que registrar.");
       const ajustado =
         Math.abs(centavos - aCentavos(calculo.sugerido)) > 0 ||
-        (calculo.tipo === 'iva' && aCentavos(calculo.retencionManual) > 0);
+        (calculo.tipo === "iva" && aCentavos(calculo.retencionManual) > 0);
       await persistirCalculoSugerido({
         organizationId: orgId,
         legalEntityId: entidad.id,
@@ -597,8 +626,8 @@ const confirmarCalculoSugerido = async () => {
       });
       setAviso(
         ajustado
-          ? 'Importe ajustado y registrado con evidencia en auditoría.'
-          : 'Importe sugerido registrado con evidencia en auditoría.'
+          ? "Importe ajustado y registrado con evidencia en auditoría."
+          : "Importe sugerido registrado con evidencia en auditoría.",
       );
       setCalculo(null);
       await cargar();
@@ -608,15 +637,15 @@ const confirmarCalculoSugerido = async () => {
   };
 
   const campoRequerido = (tipo: AccionTipo): boolean =>
-    tipo === 'presentada' || tipo === 'pagada' || tipo === 'no_aplica';
+    tipo === "presentada" || tipo === "pagada" || tipo === "no_aplica";
   const campoMonto = (tipo: AccionTipo): boolean =>
-    tipo === 'calculada' || tipo === 'presentada' || tipo === 'pagada';
+    tipo === "calculada" || tipo === "presentada" || tipo === "pagada";
   const etiquetaValor = (tipo: AccionTipo): string =>
-    tipo === 'presentada'
-      ? 'Referencia del acuse del SAT'
-      : tipo === 'pagada'
-        ? 'Referencia del comprobante de pago'
-        : 'Motivo por el que no aplica';
+    tipo === "presentada"
+      ? "Referencia del acuse del SAT"
+      : tipo === "pagada"
+        ? "Referencia del comprobante de pago"
+        : "Motivo por el que no aplica";
 
   if (!orgId) {
     return (
@@ -635,7 +664,7 @@ const confirmarCalculoSugerido = async () => {
         <div>
           <h1 className="font-headline-md font-bold">Obligaciones fiscales</h1>
           <p className="mt-1 font-body-sm text-on-surface-variant">
-            Calendario del período para {entidad?.rfc ?? 'la empresa'}. Cada obligación conserva su
+            Calendario del período para {entidad?.rfc ?? "la empresa"}. Cada obligación conserva su
             expediente: cálculo, acuse y comprobante. KONTIA no presenta declaraciones ante el SAT.
           </p>
         </div>
@@ -650,7 +679,18 @@ const confirmarCalculoSugerido = async () => {
           <input
             type="month"
             value={periodo}
-            onChange={(e) => setPeriodo(e.target.value || new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Mexico_City', year: 'numeric', month: '2-digit' }).format(new Date()).slice(0, 7))}
+            onChange={(e) =>
+              setPeriodo(
+                e.target.value ||
+                  new Intl.DateTimeFormat("en-CA", {
+                    timeZone: "America/Mexico_City",
+                    year: "numeric",
+                    month: "2-digit",
+                  })
+                    .format(new Date())
+                    .slice(0, 7),
+              )
+            }
             className="mt-1 block rounded-lg border border-outline-variant bg-surface-container-lowest px-2 py-1.5 font-body-sm text-on-surface"
           />
         </label>
@@ -671,14 +711,25 @@ const confirmarCalculoSugerido = async () => {
           </Button>
         </div>
         <p className="font-label-xs text-on-surface-variant">
-          {cargando ? 'Cargando…' : `${resumen.total} obligación(es) en el período.`}
+          {cargando ? "Cargando…" : `${resumen.total} obligación(es) en el período.`}
         </p>
       </section>
 
+      {orgId && (
+        <CsfImporterPanel
+          organizationId={orgId}
+          legalEntityId={entidad?.id ?? null}
+          destinoInicial="empresa"
+          defaultPeriodo={periodo}
+          titulo="Sincronizar obligaciones desde Constancia de Situación Fiscal (CSF)"
+          onSynced={() => void cargar()}
+        />
+      )}
+
       {(error || aviso) && (
         <p
-          className={`mt-3 font-body-sm ${error ? 'text-rose-800' : 'text-emerald-800'}`}
-          role={error ? 'alert' : 'status'}
+          className={`mt-3 font-body-sm ${error ? "text-rose-800" : "text-emerald-800"}`}
+          role={error ? "alert" : "status"}
         >
           {error ?? aviso}
         </p>
@@ -690,8 +741,8 @@ const confirmarCalculoSugerido = async () => {
             Expediente de archivos pendiente de habilitar
           </p>
           <p className="mt-1 font-body-sm text-amber-800">
-            El tablero funciona, pero la evidencia aún no está disponible en esta instalación.
-            Si el problema persiste, contacta a soporte con el código K-0107. Mientras tanto puedes
+            El tablero funciona, pero la evidencia aún no está disponible en esta instalación. Si el
+            problema persiste, contacta a soporte con el código K-0107. Mientras tanto puedes
             descargar el papel de trabajo de cada obligación.
           </p>
         </div>
@@ -719,8 +770,12 @@ const confirmarCalculoSugerido = async () => {
               </Badge>
             )}
             {!anual && (
-              <Button size="sm" onClick={() => void generarAnual()} disabled={generandoAnual || !entidad}>
-                {generandoAnual ? 'Generando…' : 'Generar declaración anual'}
+              <Button
+                size="sm"
+                onClick={() => void generarAnual()}
+                disabled={generandoAnual || !entidad}
+              >
+                {generandoAnual ? "Generando…" : "Generar declaración anual"}
               </Button>
             )}
             {anual && (
@@ -737,7 +792,9 @@ const confirmarCalculoSugerido = async () => {
                 {bloqueosAnual[0]}
               </p>
             ) : (
-              <p className="font-body-sm text-emerald-800">Los 12 meses del ejercicio están cerrados.</p>
+              <p className="font-body-sm text-emerald-800">
+                Los 12 meses del ejercicio están cerrados.
+              </p>
             )}
             <p className="mt-1 font-label-xs text-on-surface-variant">
               Cierres contables del ejercicio: {mesesCerrados} de 12. La obligación se guarda en el
@@ -749,20 +806,24 @@ const confirmarCalculoSugerido = async () => {
 
       <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <div className="rounded-xl border border-outline-variant p-space-md">
-          <p className="font-label-xs uppercase tracking-wider text-on-surface-variant">Cumplidas</p>
+          <p className="font-label-xs uppercase tracking-wider text-on-surface-variant">
+            Cumplidas
+          </p>
           <p className="font-headline-md font-bold tabular-nums">
             {resumen.cumplidas}
             <span className="font-body-sm text-on-surface-variant"> / {resumen.total}</span>
           </p>
         </div>
         <div className="rounded-xl border border-outline-variant p-space-md">
-          <p className="font-label-xs uppercase tracking-wider text-on-surface-variant">Pendientes</p>
+          <p className="font-label-xs uppercase tracking-wider text-on-surface-variant">
+            Pendientes
+          </p>
           <p className="font-headline-md font-bold tabular-nums">{resumen.pendientes}</p>
         </div>
         <div className="rounded-xl border border-outline-variant p-space-md">
           <p className="font-label-xs uppercase tracking-wider text-on-surface-variant">Vencidas</p>
           <p
-            className={`font-headline-md font-bold tabular-nums ${resumen.vencidas > 0 ? 'text-rose-800' : ''}`}
+            className={`font-headline-md font-bold tabular-nums ${resumen.vencidas > 0 ? "text-rose-800" : ""}`}
           >
             {resumen.vencidas}
           </p>
@@ -784,8 +845,8 @@ const confirmarCalculoSugerido = async () => {
             <p className="font-label-sm font-semibold uppercase tracking-wider">
               Cálculo sugerido — {calculo.obligacion.obligationName}
             </p>
-            <Badge variant={calculo.tipo === 'iva' ? 'info' : 'warning'} size="sm">
-              {calculo.tipo === 'iva' ? 'IVA · Opción C (desglose)' : 'ISR · Opción A (sugerencia)'}
+            <Badge variant={calculo.tipo === "iva" ? "info" : "warning"} size="sm">
+              {calculo.tipo === "iva" ? "IVA · Opción C (desglose)" : "ISR · Opción A (sugerencia)"}
             </Badge>
           </div>
           <p className="mt-1 font-body-sm text-on-surface-variant">
@@ -795,7 +856,9 @@ const confirmarCalculoSugerido = async () => {
           </p>
 
           {calculo.cargando ? (
-            <p className="mt-2 font-body-sm text-on-surface-variant">Calculando desde la balanza…</p>
+            <p className="mt-2 font-body-sm text-on-surface-variant">
+              Calculando desde la balanza…
+            </p>
           ) : (
             <div className="mt-2 grid gap-3 lg:grid-cols-2">
               <div className="rounded-lg border border-outline-variant p-space-sm">
@@ -803,7 +866,7 @@ const confirmarCalculoSugerido = async () => {
                   Componentes
                 </p>
                 <ul className="mt-1 space-y-1 font-body-sm tabular-nums">
-                  {calculo.tipo === 'iva' && calculo.iva && (
+                  {calculo.tipo === "iva" && calculo.iva && (
                     <>
                       <li className="flex justify-between gap-2">
                         <span>IVA trasladado del período</span>
@@ -822,7 +885,9 @@ const confirmarCalculoSugerido = async () => {
                         <span>{dineroCalculo(calculo.iva.saldoAFavorAnteriorCentavos)}</span>
                       </li>
                       <li className="flex justify-between gap-2 border-t border-outline-variant pt-1 font-semibold">
-                        <span>{calculo.iva.aCargoCentavos >= 0 ? 'IVA a cargo' : 'IVA a favor'}</span>
+                        <span>
+                          {calculo.iva.aCargoCentavos >= 0 ? "IVA a cargo" : "IVA a favor"}
+                        </span>
                         <span>{dineroCalculo(Math.abs(calculo.iva.aCargoCentavos))}</span>
                       </li>
                       {calculo.iva.detalles.map((d) => (
@@ -832,7 +897,7 @@ const confirmarCalculoSugerido = async () => {
                       ))}
                     </>
                   )}
-                  {calculo.tipo === 'isr' && calculo.isr && (
+                  {calculo.tipo === "isr" && calculo.isr && (
                     <>
                       <li className="flex justify-between gap-2">
                         <span>Ingresos del ejercicio anterior</span>
@@ -864,7 +929,7 @@ const confirmarCalculoSugerido = async () => {
               </div>
 
               <div className="rounded-lg border border-outline-variant p-space-sm">
-                {calculo.tipo === 'iva' && (
+                {calculo.tipo === "iva" && (
                   <label className="mb-2 block font-label-xs uppercase tracking-wider text-on-surface-variant">
                     Retención de IVA capturada (además de cuentas iva_retenido)
                     <input
@@ -890,7 +955,7 @@ const confirmarCalculoSugerido = async () => {
                 />
                 <p className="mt-1 font-label-xs text-on-surface-variant">
                   Sugerido: {dineroObligacion(Number(calculo.sugerido))}
-                  {calculo.importe !== calculo.sugerido && ' · ajustado por ti'}
+                  {calculo.importe !== calculo.sugerido && " · ajustado por ti"}
                 </p>
                 {calculo.stale && (
                   <p className="mt-1 font-label-xs text-amber-800">
@@ -924,17 +989,17 @@ const confirmarCalculoSugerido = async () => {
             <p className="font-label-sm font-semibold uppercase tracking-wider">
               Retenciones sugeridas — {retencion.obligacion.obligationName}
             </p>
-            <Badge variant={retencion.impuesto === 'IVA' ? 'info' : 'warning'} size="sm">
-              {retencion.impuesto === 'IVA'
-                ? 'IVA · 2/3 sobre servicios'
-                : 'ISR · tasa por régimen del emisor'}
+            <Badge variant={retencion.impuesto === "IVA" ? "info" : "warning"} size="sm">
+              {retencion.impuesto === "IVA"
+                ? "IVA · 2/3 sobre servicios"
+                : "ISR · tasa por régimen del emisor"}
             </Badge>
           </div>
           <p className="mt-1 font-body-sm text-on-surface-variant">
-            El cálculo parte de los conceptos de cada CFDI y de las reglas aprobadas y vigentes.
-            En PPD la retención se calcula en cada pago (REP), no sobre la factura completa.
-            Compara lo esperado con lo que el emisor ya retuvo. Es una <strong>sugerencia</strong>:
-            revisa el detalle antes de confirmar.
+            El cálculo parte de los conceptos de cada CFDI y de las reglas aprobadas y vigentes. En
+            PPD la retención se calcula en cada pago (REP), no sobre la factura completa. Compara lo
+            esperado con lo que el emisor ya retuvo. Es una <strong>sugerencia</strong>: revisa el
+            detalle antes de confirmar.
           </p>
 
           {retencion.cargando ? (
@@ -954,9 +1019,9 @@ const confirmarCalculoSugerido = async () => {
                   </p>
                   <p className="mt-0.5 font-body-sm font-semibold tabular-nums">
                     {dineroCalculo(
-                      retencion.impuesto === 'IVA'
+                      retencion.impuesto === "IVA"
                         ? retencion.analisis.resumen.esperadoIvaCentavos
-                        : retencion.analisis.resumen.esperadoIsrCentavos
+                        : retencion.analisis.resumen.esperadoIsrCentavos,
                     )}
                   </p>
                 </div>
@@ -966,9 +1031,9 @@ const confirmarCalculoSugerido = async () => {
                   </p>
                   <p className="mt-0.5 font-body-sm font-semibold tabular-nums">
                     {dineroCalculo(
-                      retencion.impuesto === 'IVA'
+                      retencion.impuesto === "IVA"
                         ? retencion.analisis.resumen.declaradoIvaCentavos
-                        : retencion.analisis.resumen.declaradoIsrCentavos
+                        : retencion.analisis.resumen.declaradoIsrCentavos,
                     )}
                   </p>
                 </div>
@@ -978,9 +1043,9 @@ const confirmarCalculoSugerido = async () => {
                   </p>
                   <p className="mt-0.5 font-body-sm font-semibold tabular-nums">
                     {dineroCalculo(
-                      retencion.impuesto === 'IVA'
+                      retencion.impuesto === "IVA"
                         ? retencion.analisis.resumen.faltanteIvaCentavos
-                        : retencion.analisis.resumen.faltanteIsrCentavos
+                        : retencion.analisis.resumen.faltanteIsrCentavos,
                     )}
                   </p>
                 </div>
@@ -992,7 +1057,7 @@ const confirmarCalculoSugerido = async () => {
                     {retencion.analisis.resumen.documentosConRetencion} CFDI
                   </p>
                   <p className="font-label-xs text-on-surface-variant tabular-nums">
-                    {retencion.analisis.resumen.pagosPpdConRetencion} pago(s) PPD ·{' '}
+                    {retencion.analisis.resumen.pagosPpdConRetencion} pago(s) PPD ·{" "}
                     {retencion.analisis.resumen.pagosPpdAnalizados} analizados
                   </p>
                 </div>
@@ -1012,11 +1077,10 @@ const confirmarCalculoSugerido = async () => {
                             d.retIvaCentavos > 0 ||
                             d.retIsrCentavos > 0 ||
                             d.esperadoIvaCentavos > 0 ||
-                            d.esperadoIsrCentavos > 0)
+                            d.esperadoIsrCentavos > 0),
                       )
                       .map((d) => {
-                        const estado =
-                          retencion.impuesto === 'IVA' ? d.estadoIva : d.estadoIsr;
+                        const estado = retencion.impuesto === "IVA" ? d.estadoIva : d.estadoIsr;
                         return (
                           <li
                             key={d.uuid}
@@ -1024,7 +1088,10 @@ const confirmarCalculoSugerido = async () => {
                           >
                             <div className="flex flex-wrap items-start justify-between gap-2">
                               <div className="min-w-0">
-                                <p className="truncate font-body-sm font-semibold" title={d.emisorNombre}>
+                                <p
+                                  className="truncate font-body-sm font-semibold"
+                                  title={d.emisorNombre}
+                                >
                                   {d.emisorNombre}
                                 </p>
                                 <p className="font-mono font-label-xs text-on-surface-variant">
@@ -1038,33 +1105,33 @@ const confirmarCalculoSugerido = async () => {
                             <div className="mt-1 grid grid-cols-2 gap-x-3 gap-y-0.5 font-label-xs tabular-nums text-on-surface-variant">
                               <span>Base servicio: {dineroCalculo(d.baseServiciosCentavos)}</span>
                               <span>
-                                Esperado:{' '}
+                                Esperado:{" "}
                                 {dineroCalculo(
-                                  retencion.impuesto === 'IVA'
+                                  retencion.impuesto === "IVA"
                                     ? d.esperadoIvaCentavos
-                                    : d.esperadoIsrCentavos
+                                    : d.esperadoIsrCentavos,
                                 )}
                               </span>
                               <span>
-                                Retenido:{' '}
+                                Retenido:{" "}
                                 {dineroCalculo(
-                                  retencion.impuesto === 'IVA'
+                                  retencion.impuesto === "IVA"
                                     ? d.retIvaCentavos
-                                    : d.retIsrCentavos
+                                    : d.retIsrCentavos,
                                 )}
                               </span>
                               <span>
-                                Diferencia:{' '}
+                                Diferencia:{" "}
                                 {dineroCalculo(
-                                  retencion.impuesto === 'IVA'
+                                  retencion.impuesto === "IVA"
                                     ? d.diferenciaIvaCentavos
-                                    : d.diferenciaIsrCentavos
+                                    : d.diferenciaIsrCentavos,
                                 )}
                               </span>
                             </div>
                             {d.advertencias.length > 0 && (
                               <p className="mt-1 font-label-xs text-amber-800">
-                                {d.advertencias.slice(0, 2).join(' · ')}
+                                {d.advertencias.slice(0, 2).join(" · ")}
                               </p>
                             )}
                           </li>
@@ -1078,21 +1145,22 @@ const confirmarCalculoSugerido = async () => {
                         d.retIvaCentavos > 0 ||
                         d.retIsrCentavos > 0 ||
                         d.esperadoIvaCentavos > 0 ||
-                        d.esperadoIsrCentavos > 0)
+                        d.esperadoIsrCentavos > 0),
                   ).length === 0 &&
                     retencion.analisis.pagosPpd.length === 0 && (
                       <p className="mt-2 font-label-xs text-on-surface-variant">
                         {retencion.analisis.documentos.filter((d) => d.incluido).length === 0
-                          ? 'No hay CFDI de ingreso vigentes en el período.'
-                          : 'No hay conceptos de servicio sujetos a retención en el período.'}
+                          ? "No hay CFDI de ingreso vigentes en el período."
+                          : "No hay conceptos de servicio sujetos a retención en el período."}
                       </p>
                     )}
                   {(retencion.analisis.resumen.requierenRevision > 0 ||
                     retencion.analisis.resumen.pagosPpdRequierenRevision > 0) && (
                     <p className="mt-2 font-label-xs text-amber-800">
-                      {retencion.analisis.resumen.requierenRevision} CFDI y{' '}
+                      {retencion.analisis.resumen.requierenRevision} CFDI y{" "}
                       {retencion.analisis.resumen.pagosPpdRequierenRevision} pago(s) PPD requieren
-                      clasificación, regla aprobada o reimportar el REP antes de afirmar la retención.
+                      clasificación, regla aprobada o reimportar el REP antes de afirmar la
+                      retención.
                     </p>
                   )}
                 </div>
@@ -1106,16 +1174,14 @@ const confirmarCalculoSugerido = async () => {
                     min="0"
                     step="0.01"
                     value={retencion.importe}
-                    onChange={(e) =>
-                      setRetencion({ ...retencion, importe: e.target.value })
-                    }
+                    onChange={(e) => setRetencion({ ...retencion, importe: e.target.value })}
                     className={`${INPUT} mt-1`}
                   />
                   <p className="mt-1 font-label-xs text-on-surface-variant">
                     Sugerido: {dineroObligacion(Number(retencion.sugerido))}
-                    {retencion.importe !== retencion.sugerido && ' · ajustado por ti'}
+                    {retencion.importe !== retencion.sugerido && " · ajustado por ti"}
                   </p>
-                  {retencion.obligacion.status === 'no_aplica' && (
+                  {retencion.obligacion.status === "no_aplica" && (
                     <p className="mt-1 rounded-lg border border-amber-700 bg-amber-500/5 p-2 font-label-xs text-amber-800">
                       La obligación está en «no aplica»: este panel es informativo. Si el período sí
                       tiene retenciones, reábrela desde la tabla antes de registrar un importe.
@@ -1129,13 +1195,13 @@ const confirmarCalculoSugerido = async () => {
                   )}
                   {retencion.analisis.resumen.observadoIvaCentavos > 0 && (
                     <p className="mt-1 font-label-xs text-amber-800">
-                      IVA observado por reglas no aprobadas:{' '}
+                      IVA observado por reglas no aprobadas:{" "}
                       {dineroCalculo(retencion.analisis.resumen.observadoIvaCentavos)}. No se exige.
                     </p>
                   )}
                   {retencion.analisis.resumen.observadoIsrCentavos > 0 && (
                     <p className="mt-1 font-label-xs text-amber-800">
-                      ISR observado por reglas no aprobadas:{' '}
+                      ISR observado por reglas no aprobadas:{" "}
                       {dineroCalculo(retencion.analisis.resumen.observadoIsrCentavos)}. No se exige.
                     </p>
                   )}
@@ -1147,7 +1213,7 @@ const confirmarCalculoSugerido = async () => {
                     </ul>
                   )}
                   <div className="mt-2 flex flex-wrap gap-2">
-                    {['pendiente', 'calculada'].includes(retencion.obligacion.status) && (
+                    {["pendiente", "calculada"].includes(retencion.obligacion.status) && (
                       <Button size="sm" onClick={() => void confirmarRetenciones()}>
                         Confirmar importe
                       </Button>
@@ -1176,7 +1242,7 @@ const confirmarCalculoSugerido = async () => {
                 ) : (
                   <ul className="mt-2 max-h-72 space-y-2 overflow-y-auto pr-1">
                     {retencion.analisis.pagosPpd.map((p) => {
-                      const estado = retencion.impuesto === 'IVA' ? p.estadoIva : p.estadoIsr;
+                      const estado = retencion.impuesto === "IVA" ? p.estadoIva : p.estadoIsr;
                       return (
                         <li key={p.id} className="rounded-lg border border-outline-variant/70 p-2">
                           <div className="flex flex-wrap items-start justify-between gap-2">
@@ -1188,8 +1254,8 @@ const confirmarCalculoSugerido = async () => {
                                 {p.emisorNombre}
                               </p>
                               <p className="font-mono font-label-xs text-on-surface-variant">
-                                {p.emisorRfc} · REP {p.uuid.slice(0, 8)}… · parcialidad{' '}
-                                {p.numeroParcialidad || '—'} · {p.fechaPago.slice(0, 10)}
+                                {p.emisorRfc} · REP {p.uuid.slice(0, 8)}… · parcialidad{" "}
+                                {p.numeroParcialidad || "—"} · {p.fechaPago.slice(0, 10)}
                               </p>
                             </div>
                             <Badge variant={VARIANTE_RETENCION[estado]} size="sm">
@@ -1199,33 +1265,31 @@ const confirmarCalculoSugerido = async () => {
                           <div className="mt-1 grid grid-cols-2 gap-x-3 gap-y-0.5 font-label-xs tabular-nums text-on-surface-variant">
                             <span>Base del pago: {dineroCalculo(p.baseServiciosCentavos)}</span>
                             <span>
-                              Esperado:{' '}
+                              Esperado:{" "}
                               {dineroCalculo(
-                                retencion.impuesto === 'IVA'
+                                retencion.impuesto === "IVA"
                                   ? p.esperadoIvaCentavos
-                                  : p.esperadoIsrCentavos
+                                  : p.esperadoIsrCentavos,
                               )}
                             </span>
                             <span>
-                              Retenido:{' '}
+                              Retenido:{" "}
                               {dineroCalculo(
-                                retencion.impuesto === 'IVA'
-                                  ? p.retIvaCentavos
-                                  : p.retIsrCentavos
+                                retencion.impuesto === "IVA" ? p.retIvaCentavos : p.retIsrCentavos,
                               )}
                             </span>
                             <span>
-                              Diferencia:{' '}
+                              Diferencia:{" "}
                               {dineroCalculo(
-                                retencion.impuesto === 'IVA'
+                                retencion.impuesto === "IVA"
                                   ? p.diferenciaIvaCentavos
-                                  : p.diferenciaIsrCentavos
+                                  : p.diferenciaIsrCentavos,
                               )}
                             </span>
                           </div>
                           {p.advertencias.length > 0 && (
                             <p className="mt-1 font-label-xs text-amber-800">
-                              {p.advertencias.slice(0, 2).join(' · ')}
+                              {p.advertencias.slice(0, 2).join(" · ")}
                             </p>
                           )}
                         </li>
@@ -1245,14 +1309,16 @@ const confirmarCalculoSugerido = async () => {
             Obligaciones del período
           </p>
           <p className="font-label-xs text-on-surface-variant">
-            Día 17 del mes siguiente (RMF 4.5.1 permite DIOT hasta el último día del mes); contabilidad
-            electrónica de PM: primeros 3 días del segundo mes posterior. Si cae inhábil, se recorre.
+            Día 17 del mes siguiente (RMF 4.5.1 permite DIOT hasta el último día del mes);
+            contabilidad electrónica de PM: primeros 3 días del segundo mes posterior. Si cae
+            inhábil, se recorre.
           </p>
         </div>
 
         {rows.length === 0 && !cargando ? (
           <p className="mt-2 font-body-sm text-on-surface-variant">
-            Aún no hay obligaciones generadas para {periodo}. Usa «Generar obligaciones del período».
+            Aún no hay obligaciones generadas para {periodo}. Usa «Generar obligaciones del
+            período».
           </p>
         ) : (
           <div className="mt-2 overflow-x-auto">
@@ -1274,22 +1340,21 @@ const confirmarCalculoSugerido = async () => {
                   const siguiente = SIGUIENTE[o.status];
                   const evs = evidenciasPorObligacion[o.id] ?? [];
                   const esRetencion =
-                    o.obligationKey === 'retenciones_iva' || o.obligationKey === 'retenciones_isr';
+                    o.obligationKey === "retenciones_iva" || o.obligationKey === "retenciones_isr";
                   const sugerible =
-                    ((o.obligationKey === 'iva_mensual' ||
-                      o.obligationKey === 'isr_provisional') &&
-                      (o.status === 'pendiente' || o.status === 'calculada')) ||
+                    ((o.obligationKey === "iva_mensual" || o.obligationKey === "isr_provisional") &&
+                      (o.status === "pendiente" || o.status === "calculada")) ||
                     (esRetencion &&
-                      (o.status === 'pendiente' ||
-                        o.status === 'calculada' ||
-                        o.status === 'no_aplica'));
+                      (o.status === "pendiente" ||
+                        o.status === "calculada" ||
+                        o.status === "no_aplica"));
                   const opciones: AccionTipo[] = abierta
                     ? [
                         ...(siguiente ? [siguiente] : []),
-                        ...(o.status === 'no_aplica' ? [] : (['no_aplica'] as AccionTipo[])),
+                        ...(o.status === "no_aplica" ? [] : (["no_aplica"] as AccionTipo[])),
                       ]
-                    : o.status === 'no_aplica'
-                      ? ['pendiente']
+                    : o.status === "no_aplica"
+                      ? ["pendiente"]
                       : [];
                   return (
                     <TableRow key={o.id}>
@@ -1322,7 +1387,7 @@ const confirmarCalculoSugerido = async () => {
                       </TableCell>
                       <TableCell>
                         <p className="font-label-xs font-semibold text-on-surface-variant">
-                          {evs.length === 0 ? 'Sin archivos' : `${evs.length} archivo(s)`}
+                          {evs.length === 0 ? "Sin archivos" : `${evs.length} archivo(s)`}
                         </p>
                         <p className="font-label-xs text-on-surface-variant">
                           {o.acuseRef
@@ -1332,7 +1397,7 @@ const confirmarCalculoSugerido = async () => {
                               : o.noAplicaMotivo
                                 ? `Motivo: ${o.noAplicaMotivo.slice(0, 22)}`
                                 : evs.length === 0
-                                  ? '—'
+                                  ? "—"
                                   : `Último: ${evs[0].fileName.slice(0, 20)}`}
                         </p>
                       </TableCell>
@@ -1355,9 +1420,7 @@ const confirmarCalculoSugerido = async () => {
                                   step="0.01"
                                   placeholder="Importe (opcional)"
                                   value={accion.monto}
-                                  onChange={(e) =>
-                                    setAccion({ ...accion, monto: e.target.value })
-                                  }
+                                  onChange={(e) => setAccion({ ...accion, monto: e.target.value })}
                                   className={INPUT}
                                 />
                               )}
@@ -1366,9 +1429,7 @@ const confirmarCalculoSugerido = async () => {
                                   type="text"
                                   placeholder={etiquetaValor(accion.tipo)}
                                   value={accion.valor}
-                                  onChange={(e) =>
-                                    setAccion({ ...accion, valor: e.target.value })
-                                  }
+                                  onChange={(e) => setAccion({ ...accion, valor: e.target.value })}
                                   className={INPUT}
                                 />
                               )}
@@ -1376,11 +1437,7 @@ const confirmarCalculoSugerido = async () => {
                                 <Button size="sm" onClick={() => void confirmar()}>
                                   Confirmar
                                 </Button>
-                                <Button
-                                  size="sm"
-                                  variant="ghost"
-                                  onClick={() => setAccion(null)}
-                                >
+                                <Button size="sm" variant="ghost" onClick={() => setAccion(null)}>
                                   Cancelar
                                 </Button>
                               </div>
@@ -1398,19 +1455,19 @@ const confirmarCalculoSugerido = async () => {
                                   }
                                 >
                                   {esRetencion
-                                    ? o.status === 'no_aplica'
-                                      ? 'Revisar retenciones'
-                                      : 'Sugerir retenciones'
-                                    : 'Sugerir cálculo'}
+                                    ? o.status === "no_aplica"
+                                      ? "Revisar retenciones"
+                                      : "Sugerir retenciones"
+                                    : "Sugerir cálculo"}
                                 </Button>
                               )}
                               {opciones.map((tipo) => (
                                 <Button
                                   key={tipo}
                                   size="sm"
-                                  variant={tipo === 'no_aplica' ? 'ghost' : 'outline'}
+                                  variant={tipo === "no_aplica" ? "ghost" : "outline"}
                                   onClick={() =>
-                                    setAccion({ id: o.id, tipo, valor: '', monto: '' })
+                                    setAccion({ id: o.id, tipo, valor: "", monto: "" })
                                   }
                                 >
                                   {ETIQUETA_ACCION[tipo]}
@@ -1430,10 +1487,10 @@ const confirmarCalculoSugerido = async () => {
       </section>
 
       <p className="mt-3 font-label-xs text-on-surface-variant">
-        Referencia operativa del régimen {regimen}. Las fechas y facilidades deben verificarse contra
-        las disposiciones vigentes del SAT. El tablero incluye las obligaciones mensuales del régimen
-        (ISR, IVA, retenciones, DIOT y contabilidad electrónica cuando aplican); la declaración anual
-        se consulta en el calendario fiscal. KONTIA no presenta declaraciones.
+        Referencia operativa del régimen {regimen}. Las fechas y facilidades deben verificarse
+        contra las disposiciones vigentes del SAT. El tablero incluye las obligaciones mensuales del
+        régimen (ISR, IVA, retenciones, DIOT y contabilidad electrónica cuando aplican); la
+        declaración anual se consulta en el calendario fiscal. KONTIA no presenta declaraciones.
       </p>
 
       <PreCierreMultiempresaPanel

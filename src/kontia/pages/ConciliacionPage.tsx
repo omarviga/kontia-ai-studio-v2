@@ -44,7 +44,10 @@ import {Wallet,CheckCircle2,Clock3,ArrowLeftRight,Link2,Unlink,AlertTriangle,Dow
 export function ConciliacionPage() {
   const s = useConciliacionShell();
   const [filtroRequest,setFiltroRequest]=useState<{filter:ReconciliationFilter;nonce:number}|null>(null);
-  const scopedTransactions=s.cuentaActiva?scopeReconciliation(s.transactions,s.cuentaActiva,s.fiscalPeriod):[];
+  const scopedTransactions = useMemo(
+    () => (s.cuentaActiva ? scopeReconciliation(s.transactions, s.cuentaActiva, s.fiscalPeriod) : []),
+    [s.cuentaActiva, s.transactions, s.fiscalPeriod],
+  );
   const periodEntries=s.journalEntries.filter(e=>e.legal_entity_id===s.legalEntity?.id&&e.fiscal_period_id===s.fiscalPeriod.id);
   const periodEntriesContabilizadas=periodEntries.filter(e=>e.status==='posted').length;
   // Contar 'draft' explícitamente: una entrada 'reversed' (p. ej. al reabrir período) no es borrador.
@@ -97,10 +100,11 @@ export function ConciliacionPage() {
       !s.journalEntries.some((e) => e.reconciliation_match_id === m.id)
   ).length;
 
+  const reloadDatos = s.datos.reload;
   const refrescarTodo = useCallback(async () => {
     setRecargaVinculoNonce((n) => n + 1);
-    await s.datos.reload();
-  }, [s.datos]);
+    await reloadDatos();
+  }, [reloadDatos]);
 
   useBankRealtimeSync({
     organizationId: s.legalEntity?.organization_id,
@@ -149,16 +153,16 @@ export function ConciliacionPage() {
 
   useEffect(() => {
     if (!s.cuentaActiva || scopedTransactions.length === 0) {
-      setEstadosPpd(new Map());
+      setEstadosPpd((prev) => (prev.size === 0 ? prev : new Map()));
       return;
     }
     let vivo = true;
     void cargarEstadosPpdDeMovimientos(scopedTransactions, s.matches)
       .then((mapa) => {
-        if (vivo) setEstadosPpd(mapa);
+        if (vivo) setEstadosPpd((prev) => (prev.size === 0 && mapa.size === 0 ? prev : mapa));
       })
       .catch(() => {
-        if (vivo) setEstadosPpd(new Map());
+        if (vivo) setEstadosPpd((prev) => (prev.size === 0 ? prev : new Map()));
       });
     return () => { vivo = false; };
   }, [s.cuentaActiva, scopedTransactions, s.matches]);
