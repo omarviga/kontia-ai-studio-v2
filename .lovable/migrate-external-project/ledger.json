@@ -1,0 +1,13 @@
+[
+ {"capability":"code","source":"Vite + React Router SPA (src/)","outcome":"migrate","status":"done","next_action":"App mounted client-side under TanStack Start in src/kontia"},
+ {"capability":"schema","source":"src/db/schema.sql + 215 supabase migrations","outcome":"migrate","status":"blocked","next_action":"Need original 0001/base SAT schema defining sat_credentials, sat_extraction_jobs, sat_consultas and risk_scores; all batch attempts rolled back"},
+ {"capability":"records","source":"Supabase (old project)","outcome":"migrate","status":"pending","next_action":"Request CSV/JSON table exports"},
+ {"capability":"auth identities","source":"Supabase Auth","outcome":"migrate","status":"pending","next_action":"Request user export; first-login verification"},
+ {"capability":"edge functions","source":"supabase/functions (9)","outcome":"migrate","status":"pending","next_action":"Port ai-chat, cfdi-validate, chekador-api, classify-cfdi, office-members, rep-import, repse-evidence, sat-consultas, sat-credentials"},
+ {"capability":"dev server APIs","source":"vite plugins: SAT CIEC, anydoc, SAT validation, accounting","outcome":"migrate","status":"pending","next_action":"Port to server routes"},
+ {"capability":"python workers","source":"workers/","outcome":"preserve externally","status":"pending","next_action":"Keep hosted outside; KONTIA_SAT_WORKER_URL secret"},
+ {"capability":"secrets","source":"GROQ/AI, BANXICO_TOKEN, SW_*, CHEKADOR_*, KONTIA_MASTER_KEY, CRON_SECRET","outcome":"preserve","status":"pending","next_action":"Request via secure form at verification"},
+ {"capability":"schedules","source":"pg_cron migrations, vercel cron","outcome":"migrate","status":"pending","next_action":"After schema"},
+ {"capability":"subprojects","source":"chekador-v2, mcp, sites/kontia-landing","outcome":"out of scope","status":"pending","next_action":"Confirm with user"},
+ {"capability":"verification","source":"-","outcome":"-","status":"pending","next_action":"After schema + data"}
+]
