@@ -2,13 +2,15 @@
  * KONTIA — Panel de Validación Automatizada de Retenciones de ISR frente al Anexo 8 de la RMF
  * -----------------------------------------------------------------------------------------
  */
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import {
+  calcularDesgloseIsrAnexo8,
   validarRetencionesIsrNomina,
   type ReciboParaValidacionIsr,
   type ReporteValidacionIsr,
 } from '@/kontia/services/validadorIsrNomina';
 import { PeriodicidadNomina } from '@/kontia/services/simuladorNomina';
+import { DesgloseAuditoriaIsrCard } from './AuditoriaIsrPasoAPasoPanel';
 
 const dinero = (n: number) =>
   n.toLocaleString('es-MX', { style: 'currency', currency: 'MXN' });
@@ -54,6 +56,7 @@ export function ValidacionIsrNominaPanel() {
   const [nuevaBase, setNuevaBase] = useState('5000');
   const [nuevaPeriodicidad, setNuevaPeriodicidad] = useState<PeriodicidadNomina>('quincenal');
   const [nuevoIsr, setNuevoIsr] = useState('450');
+  const [auditandoId, setAuditandoId] = useState<string | null>(null);
 
   const ejecutarValidacion = (lista: ReciboParaValidacionIsr[]) => {
     const rep = validarRetencionesIsrNomina(lista);
@@ -82,6 +85,7 @@ export function ValidacionIsrNominaPanel() {
     const actualizados = recibos.filter((r) => r.id !== id);
     setRecibos(actualizados);
     ejecutarValidacion(actualizados);
+    setAuditandoId((prev) => (prev === id ? null : prev));
   };
 
   const detallesFiltrados = reporte.detalles.filter((d) => {
@@ -240,50 +244,93 @@ export function ValidacionIsrNominaPanel() {
                   </td>
                 </tr>
               ) : (
-                detallesFiltrados.map((item) => (
-                  <tr key={item.id} className="hover:bg-surface-container/50 transition-colors">
-                    <td className="py-3 px-4">
-                      <p className="font-medium text-on-surface">{item.nombre}</p>
-                      <p className="text-xs text-on-surface-variant">{item.uuid ? `UUID: ${item.uuid.slice(0, 18)}...` : item.numEmpleado ? `Empleado #${item.numEmpleado}` : item.id}</p>
-                    </td>
-                    <td className="py-3 px-4 capitalize text-on-surface-variant">
-                      {item.periodicidad}
-                    </td>
-                    <td className="py-3 px-4 text-right font-mono text-on-surface">
-                      {dinero(item.baseGravada)}
-                    </td>
-                    <td className="py-3 px-4 text-right font-mono text-on-surface">
-                      {dinero(item.isrDeclarado)}
-                    </td>
-                    <td className="py-3 px-4 text-right font-mono font-semibold text-on-surface">
-                      {dinero(item.isrEsperado)}
-                    </td>
-                    <td className={`py-3 px-4 text-right font-mono font-medium ${item.diferencia === 0 ? 'text-emerald-700' : 'text-amber-800'}`}>
-                      {item.diferencia > 0 ? `+${dinero(item.diferencia)}` : dinero(item.diferencia)}
-                    </td>
-                    <td className="py-3 px-4 text-center">
-                      <span
-                        className={`inline-flex px-2.5 py-1 text-xs font-semibold rounded-full ${
-                          item.estado === 'correcto'
-                            ? 'bg-emerald-500/15 text-emerald-800'
-                            : item.estado === 'faltante'
-                              ? 'bg-amber-500/15 text-amber-800'
-                              : 'bg-rose-500/15 text-rose-800'
-                        }`}
-                      >
-                        {item.estado === 'correcto' ? 'Correcto' : item.estado === 'faltante' ? 'ISR Faltante' : 'ISR Exceso'}
-                      </span>
-                    </td>
-                    <td className="py-3 px-4 text-center">
-                      <button
-                        onClick={() => eliminar(item.id)}
-                        className="text-xs text-rose-600 hover:text-rose-800 font-medium px-2 py-1 rounded hover:bg-rose-500/10 transition-colors"
-                      >
-                        Quitar
-                      </button>
-                    </td>
-                  </tr>
-                ))
+                detallesFiltrados.map((item) => {
+                  const abierto = auditandoId === item.id;
+                  return (
+                    <Fragment key={item.id}>
+                      <tr className="hover:bg-surface-container/50 transition-colors">
+                        <td className="py-3 px-4">
+                          <p className="font-medium text-on-surface">{item.nombre}</p>
+                          <p className="text-xs text-on-surface-variant">
+                            {item.uuid
+                              ? `UUID: ${item.uuid.slice(0, 18)}...`
+                              : item.numEmpleado
+                                ? `Empleado #${item.numEmpleado}`
+                                : item.id}
+                          </p>
+                        </td>
+                        <td className="py-3 px-4 capitalize text-on-surface-variant">
+                          {item.periodicidad}
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono text-on-surface">
+                          {dinero(item.baseGravada)}
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono text-on-surface">
+                          {dinero(item.isrDeclarado)}
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono font-semibold text-on-surface">
+                          {dinero(item.isrEsperado)}
+                        </td>
+                        <td
+                          className={`py-3 px-4 text-right font-mono font-medium ${item.diferencia === 0 ? 'text-emerald-700' : 'text-amber-800'}`}
+                        >
+                          {item.diferencia > 0
+                            ? `+${dinero(item.diferencia)}`
+                            : dinero(item.diferencia)}
+                        </td>
+                        <td className="py-3 px-4 text-center">
+                          <span
+                            className={`inline-flex px-2.5 py-1 text-xs font-semibold rounded-full ${
+                              item.estado === 'correcto'
+                                ? 'bg-emerald-500/15 text-emerald-800'
+                                : item.estado === 'faltante'
+                                  ? 'bg-amber-500/15 text-amber-800'
+                                  : 'bg-rose-500/15 text-rose-800'
+                            }`}
+                          >
+                            {item.estado === 'correcto'
+                              ? 'Correcto'
+                              : item.estado === 'faltante'
+                                ? 'ISR Faltante'
+                                : 'ISR Exceso'}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 text-center whitespace-nowrap">
+                          <button
+                            type="button"
+                            aria-expanded={abierto}
+                            onClick={() => setAuditandoId(abierto ? null : item.id)}
+                            className="text-xs text-primary hover:opacity-80 font-medium px-2 py-1 rounded hover:bg-primary/10 transition-colors mr-1"
+                          >
+                            {abierto ? 'Ocultar' : 'Auditar'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => eliminar(item.id)}
+                            className="text-xs text-rose-600 hover:text-rose-800 font-medium px-2 py-1 rounded hover:bg-rose-500/10 transition-colors"
+                          >
+                            Quitar
+                          </button>
+                        </td>
+                      </tr>
+                      {abierto && (
+                        <tr className="bg-surface-container/30">
+                          <td colSpan={8} className="p-4">
+                            <DesgloseAuditoriaIsrCard
+                              desglose={calcularDesgloseIsrAnexo8(
+                                item.baseGravada,
+                                item.periodicidad,
+                                item.isrDeclarado,
+                              )}
+                              titulo={`Auditoría paso a paso · ${item.nombre}`}
+                              subtitulo={`${item.uuid ? `UUID: ${item.uuid}` : item.id} · Periodicidad ${item.periodicidad}`}
+                            />
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
+                  );
+                })
               )}
             </tbody>
           </table>
