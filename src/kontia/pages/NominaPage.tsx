@@ -25,6 +25,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth } from '@/kontia/contexts/AuthContext';
 import { cargarEmpresasYActiva } from '@/kontia/hooks/useActiveEntity';
 import { NominaTabs } from '../components/nomina/NominaTabs';
+import { NominaSuaBatchExport } from '../components/nomina/NominaSuaBatchExport';
 import {
   buscarCobertura,
   conciliarDispersion,
@@ -527,6 +528,11 @@ export function NominaPage() {
           ))}
         </div>
       </section>
+
+      {/* Exportación Batch SUA y Dispersión */}
+      <div className="mt-6">
+        <NominaSuaBatchExport legalEntityId={legalEntityId} />
+      </div>
 
       {/* Importar */}
       <section className="mt-6 rounded-xl border border-outline-variant p-space-md">
