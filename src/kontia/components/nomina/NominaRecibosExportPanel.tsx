@@ -5,7 +5,7 @@
  * líneas de dispersiones bancarias persistidas) agrupados por periodo (`AAAA-MM`),
  * permitiendo filtrar por periodo y descargar en PDF (`pdfmake`) o Excel (`.xlsx`).
  */
-import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CalendarRange, ChevronDown, ChevronRight, FileDown, FileSpreadsheet, RefreshCw } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { Button } from '@/kontia/components/ui/button';
@@ -15,6 +15,8 @@ import {
   cargarRecibosNominaPorPeriodo,
   descargarNominaPeriodosPdf,
   descargarNominaPeriodosXlsx,
+  esReciboNominaCancelado,
+  type ConteosRecibosNomina,
   type OrigenReciboNomina,
   type ReciboNominaExportable,
 } from '@/kontia/services/nominaExportService';
@@ -48,13 +50,22 @@ export function NominaRecibosExportPanel({
 }: NominaRecibosExportPanelProps) {
   const [recibos, setRecibos] = useState<ReciboNominaExportable[]>([]);
   const [origen, setOrigen] = useState<OrigenReciboNomina | 'vacio'>('vacio');
+  const [conteosServidor, setConteosServidor] = useState<ConteosRecibosNomina | null>(null);
+  const [totalServidor, setTotalServidor] = useState<number | null>(null);
+  const [truncado, setTruncado] = useState(false);
   const [cargando, setCargando] = useState(false);
   const [exportando, setExportando] = useState<'pdf' | 'xlsx' | null>(null);
   const [advertencia, setAdvertencia] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [mensaje, setMensaje] = useState<string | null>(null);
+  const [fechaDesde, setFechaDesde] = useState<string>('');
+  const [fechaHasta, setFechaHasta] = useState<string>('');
+  const [tabEstado, setTabEstado] = useState<'todos' | 'vigentes' | 'cancelados'>('todos');
   const [periodoSeleccionado, setPeriodoSeleccionado] = useState<string>('todos');
   const [periodoAbierto, setPeriodoAbierto] = useState<string | null>(null);
+  const requestIdRef = useRef(0);
+
+  const rangoFechasInvalido = Boolean(fechaDesde && fechaHasta && fechaDesde > fechaHasta);
 
   const dispersionesKey = useMemo(
     () => dispersiones.map((d) => `${d.id}:${d.period_date}:${d.total}:${d.lineas}`).join('|'),
@@ -65,9 +76,17 @@ export function NominaRecibosExportPanel({
     if (!organizationId || !legalEntityId) {
       setRecibos([]);
       setOrigen('vacio');
+      setConteosServidor(null);
+      setTotalServidor(null);
+      setTruncado(false);
       setAdvertencia(null);
       return;
     }
+    if (rangoFechasInvalido) {
+      setError('La fecha «Desde» no puede ser posterior a «Hasta».');
+      return;
+    }
+    const reqId = ++requestIdRef.current;
     setCargando(true);
     setError(null);
     setMensaje(null);
@@ -76,25 +95,52 @@ export function NominaRecibosExportPanel({
         organizationId,
         legalEntityId,
         dispersiones,
+        ...(fechaDesde ? { desde: fechaDesde } : {}),
+        ...(fechaHasta ? { hasta: fechaHasta } : {}),
+        cargarTodo: true,
       });
+      if (reqId !== requestIdRef.current) return;
       setRecibos(res.recibos);
       setOrigen(res.origenPrincipal);
+      setConteosServidor(res.conteos ?? null);
+      setTotalServidor(res.totalServidor ?? null);
+      setTruncado(Boolean(res.truncado));
       setAdvertencia(res.advertencia ?? null);
     } catch (e) {
+      if (reqId !== requestIdRef.current) return;
       setError(e instanceof Error ? e.message : 'Error al cargar recibos de nómina.');
     } finally {
-      setCargando(false);
+      if (reqId === requestIdRef.current) {
+        setCargando(false);
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [organizationId, legalEntityId, dispersionesKey, refreshKey]);
+  }, [organizationId, legalEntityId, dispersionesKey, refreshKey, fechaDesde, fechaHasta, rangoFechasInvalido]);
 
   useEffect(() => {
     void cargar();
   }, [cargar]);
 
-  const todosLosGrupos = useMemo(() => agruparRecibosPorPeriodo(recibos), [recibos]);
+  // Conteos reales del servidor para las pestañas; respaldo local solo si no vienen en la respuesta.
+  const conteosTabs = useMemo<ConteosRecibosNomina>(() => {
+    if (conteosServidor) return conteosServidor;
+    const cancelados = recibos.filter(esReciboNominaCancelado).length;
+    return {
+      total: recibos.length,
+      vigentes: Math.max(0, recibos.length - cancelados),
+      cancelados,
+    };
+  }, [conteosServidor, recibos]);
 
-  // Si el periodo filtrado dejó de existir tras recargar, volvemos a «todos».
+  const recibosPorTab = useMemo(() => {
+    if (tabEstado === 'vigentes') return recibos.filter((r) => !esReciboNominaCancelado(r));
+    if (tabEstado === 'cancelados') return recibos.filter(esReciboNominaCancelado);
+    return recibos;
+  }, [recibos, tabEstado]);
+
+  const todosLosGrupos = useMemo(() => agruparRecibosPorPeriodo(recibosPorTab), [recibosPorTab]);
+
+  // Si el periodo filtrado dejó de existir tras recargar o cambiar pestaña, volvemos a «todos».
   useEffect(() => {
     if (
       periodoSeleccionado !== 'todos' &&
@@ -120,6 +166,23 @@ export function NominaRecibosExportPanel({
     () => gruposFiltrados.reduce((acc, g) => acc + g.totales.neto, 0),
     [gruposFiltrados],
   );
+
+  const etiquetaPeriodoActivo = useMemo(() => {
+    if (fechaDesde && fechaHasta) {
+      if (
+        fechaDesde.slice(0, 7) === fechaHasta.slice(0, 7) &&
+        fechaDesde.endsWith('-01') &&
+        Number(fechaHasta.slice(8, 10)) >= 28
+      ) {
+        return fechaDesde.slice(0, 7);
+      }
+      return `${fechaCorta(fechaDesde)} – ${fechaCorta(fechaHasta)}`;
+    }
+    if (fechaDesde) return `desde ${fechaCorta(fechaDesde)}`;
+    if (fechaHasta) return `hasta ${fechaCorta(fechaHasta)}`;
+    if (periodoSeleccionado !== 'todos') return periodoSeleccionado;
+    return 'todos los periodos';
+  }, [fechaDesde, fechaHasta, periodoSeleccionado]);
 
   const meta = useMemo(
     () => ({
@@ -233,6 +296,90 @@ export function NominaRecibosExportPanel({
           </Button>
         </div>
       </div>
+
+      {/* Filtros de fecha en servidor + pestañas con totales reales */}
+      <div className="flex flex-wrap items-end justify-between gap-3 pt-1 border-t border-outline-variant/60">
+        <div
+          role="tablist"
+          aria-label="Estatus de recibos de nómina"
+          className="flex flex-wrap items-center gap-1"
+        >
+          {(
+            [
+              { id: 'todos', label: 'Todos', count: conteosTabs.total },
+              { id: 'vigentes', label: 'Vigentes', count: conteosTabs.vigentes },
+              { id: 'cancelados', label: 'Cancelados', count: conteosTabs.cancelados },
+            ] as const
+          ).map((tab) => {
+            const activo = tabEstado === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={activo}
+                onClick={() => setTabEstado(tab.id)}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-label-xs font-medium border transition-colors ${
+                  activo
+                    ? 'bg-primary text-on-primary border-primary'
+                    : 'bg-surface-container-lowest text-on-surface-variant border-outline-variant hover:bg-surface-container-high'
+                }`}
+              >
+                <span>{tab.label}</span>
+                <span
+                  className={`tabular-nums font-semibold ${
+                    activo ? 'text-on-primary/90' : 'text-on-surface'
+                  }`}
+                >
+                  {tab.count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex flex-wrap items-end gap-2">
+          <label className="flex flex-col gap-0.5">
+            <span className="font-label-xs text-on-surface-variant">Desde</span>
+            <input
+              type="date"
+              aria-label="Desde"
+              value={fechaDesde}
+              onChange={(e) => setFechaDesde(e.target.value)}
+              className="font-label-xs px-2 py-1 rounded-lg bg-surface-container-lowest border border-outline-variant text-on-surface"
+            />
+          </label>
+          <label className="flex flex-col gap-0.5">
+            <span className="font-label-xs text-on-surface-variant">Hasta</span>
+            <input
+              type="date"
+              aria-label="Hasta"
+              value={fechaHasta}
+              onChange={(e) => setFechaHasta(e.target.value)}
+              className="font-label-xs px-2 py-1 rounded-lg bg-surface-container-lowest border border-outline-variant text-on-surface"
+            />
+          </label>
+          {(fechaDesde || fechaHasta) && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={cargando}
+              onClick={() => {
+                setFechaDesde('');
+                setFechaHasta('');
+              }}
+            >
+              Limpiar fechas
+            </Button>
+          )}
+        </div>
+      </div>
+
+      <p className="font-label-xs text-on-surface-variant tabular-nums">
+        {totalRecibosFiltrados} de {totalServidor ?? recibos.length} recibos · {etiquetaPeriodoActivo}
+        {truncado ? ' (resultado parcial)' : ''}
+      </p>
 
       {advertencia && (
         <p className="rounded-lg bg-amber-500/10 border-l-2 border-amber-600 px-3 py-2 font-label-xs text-amber-800">
