@@ -36,6 +36,7 @@ export interface ResumenDuplicadosLote {
   duplicadosServidor: number;
   duplicadosLote: number;
   nuevos: number;
+  verificacionServidorOk: boolean;
   advertencia?: string | undefined;
 }
 
@@ -101,12 +102,13 @@ async function consultarCfdiExistentes(
   }
 
   for (const lote of enLotes(hashes)) {
+    const hashesConsulta = [...new Set(lote.flatMap((h) => [h.toLowerCase(), h.toUpperCase()]))];
     const res = (await sb
       .from("cfdi_documents")
       .select("uuid, xml_hash, sat_status")
       .eq("organization_id", organizationId)
       .eq("legal_entity_id", legalEntityId)
-      .in("xml_hash", lote)) as SupabaseQueryResult;
+      .in("xml_hash", hashesConsulta)) as SupabaseQueryResult;
     if (res.error) throw new Error(`Verificando duplicados por hash XML: ${res.error.message}`);
     for (const r of res.data ?? []) {
       encontrados.push({
@@ -148,12 +150,13 @@ async function consultarRepExistentes(
   }
 
   for (const lote of enLotes(hashes)) {
+    const hashesConsulta = [...new Set(lote.flatMap((h) => [h.toLowerCase(), h.toUpperCase()]))];
     const res = (await sb
       .from("payment_complements")
       .select("uuid, xml_hash, status")
       .eq("organization_id", organizationId)
       .eq("legal_entity_id", legalEntityId)
-      .in("xml_hash", lote)) as SupabaseQueryResult;
+      .in("xml_hash", hashesConsulta)) as SupabaseQueryResult;
     if (res.error) throw new Error(`Verificando REP por hash XML: ${res.error.message}`);
     for (const r of res.data ?? []) {
       encontrados.push({
@@ -175,6 +178,7 @@ async function consultarDfnExistentes(
   hashes: string[],
 ): Promise<RegistroExistente[]> {
   const encontrados: RegistroExistente[] = [];
+  const encontradosPorId = new Map<string, RegistroExistente>();
   const idsEmpresa = new Set<string>();
 
   for (const lote of enLotes(uuids)) {
@@ -188,23 +192,49 @@ async function consultarDfnExistentes(
     if (res.error) throw new Error(`Verificando DFN por UUID: ${res.error.message}`);
     for (const r of res.data ?? []) {
       const id = String(r["id"] ?? "");
-      if (id) idsEmpresa.add(id);
-      encontrados.push({
+      const reg: RegistroExistente = {
         uuid: normUuid(String(r["uuid_cfdi"] ?? "")),
         xmlHash: "",
         estado: r["workflow_status"] ? String(r["workflow_status"]) : undefined,
-      });
+      };
+      if (id) {
+        idsEmpresa.add(id);
+        encontradosPorId.set(id, reg);
+      }
+      encontrados.push(reg);
     }
   }
 
-  // Enriquecer con hashes desde `sat_metadata` si hay hashes que verificar.
+  // Enriquecer los registros encontrados por UUID con su xml_hash para detectar conflictos UUID/hash.
+  if (idsEmpresa.size > 0) {
+    for (const loteIds of enLotes([...idsEmpresa])) {
+      const metaPorIdRes = (await sb
+        .from("sat_metadata")
+        .select("fiscal_document_id, xml_hash")
+        .in("fiscal_document_id", loteIds)) as SupabaseQueryResult;
+      if (metaPorIdRes.error) {
+        throw new Error(`Verificando huella XML de DFN existente: ${metaPorIdRes.error.message}`);
+      }
+      for (const m of metaPorIdRes.data ?? []) {
+        const reg = encontradosPorId.get(String(m["fiscal_document_id"] ?? ""));
+        const h = normHash(String(m["xml_hash"] ?? ""));
+        if (reg && h) reg.xmlHash = h;
+      }
+    }
+  }
+
+  // Buscar coincidencias por xml_hash en `sat_metadata` aunque el UUID sea distinto.
   if (hashes.length > 0) {
     for (const lote of enLotes(hashes)) {
+      const hashesConsulta = [...new Set(lote.flatMap((h) => [h.toLowerCase(), h.toUpperCase()]))];
       const metaRes = (await sb
         .from("sat_metadata")
         .select("fiscal_document_id, xml_hash")
-        .in("xml_hash", lote)) as SupabaseQueryResult;
-      if (metaRes.error || !metaRes.data?.length) continue;
+        .in("xml_hash", hashesConsulta)) as SupabaseQueryResult;
+      if (metaRes.error) {
+        throw new Error(`Verificando DFN por hash XML: ${metaRes.error.message}`);
+      }
+      if (!metaRes.data?.length) continue;
 
       const docIds = [
         ...new Set(
@@ -214,13 +244,16 @@ async function consultarDfnExistentes(
         ),
       ];
       if (docIds.length > 0) {
-        const docsRes = (await sb
-          .from("fiscal_documents")
-          .select("id, uuid_cfdi, workflow_status")
-          .eq("tenant_id", organizationId)
-          .eq("legal_entity_id", legalEntityId)
-          .in("id", docIds)) as SupabaseQueryResult;
-        if (!docsRes.error) {
+        for (const loteDocIds of enLotes(docIds)) {
+          const docsRes = (await sb
+            .from("fiscal_documents")
+            .select("id, uuid_cfdi, workflow_status")
+            .eq("tenant_id", organizationId)
+            .eq("legal_entity_id", legalEntityId)
+            .in("id", loteDocIds)) as SupabaseQueryResult;
+          if (docsRes.error) {
+            throw new Error(`Verificando empresa de DFN por hash: ${docsRes.error.message}`);
+          }
           const docPorId = new Map<string, { uuid: string; estado?: string | undefined }>();
           for (const d of docsRes.data ?? []) {
             const id = String(d["id"] ?? "");
@@ -259,7 +292,14 @@ export async function detectarDuplicadosLote(params: {
 }): Promise<ResumenDuplicadosLote> {
   const porIndice = new Map<number, ResultadoDuplicadoItem>();
   if (params.items.length === 0) {
-    return { porIndice, totalDuplicados: 0, duplicadosServidor: 0, duplicadosLote: 0, nuevos: 0 };
+    return {
+      porIndice,
+      totalDuplicados: 0,
+      duplicadosServidor: 0,
+      duplicadosLote: 0,
+      nuevos: 0,
+      verificacionServidorOk: true,
+    };
   }
 
   const sb = (params.supabase ?? getSupabase()) as unknown as SupabaseDuplicadosClient;
@@ -342,7 +382,7 @@ export async function detectarDuplicadosLote(params: {
   const idxRep = indexar(repExistentes);
   const idxDfn = indexar(dfnExistentes);
 
-  const vistosUuidLote = new Set<string>();
+  const vistosUuidLote = new Map<string, string>();
   const vistosHashLote = new Set<string>();
   let duplicadosServidor = 0;
   let duplicadosLote = 0;
@@ -372,7 +412,9 @@ export async function detectarDuplicadosLote(params: {
         estadoExistente: matchUuid.estado,
       });
       duplicadosServidor++;
-      if (u) vistosUuidLote.add(`${item.tipoCfdi}:${u}`);
+      if (u && !vistosUuidLote.has(`${item.tipoCfdi}:${u}`)) {
+        vistosUuidLote.set(`${item.tipoCfdi}:${u}`, matchUuid.xmlHash || h);
+      }
       if (h) vistosHashLote.add(`${item.tipoCfdi}:${h}`);
       continue;
     }
@@ -386,7 +428,9 @@ export async function detectarDuplicadosLote(params: {
         estadoExistente: matchHash.estado,
       });
       duplicadosServidor++;
-      if (u) vistosUuidLote.add(`${item.tipoCfdi}:${u}`);
+      if (u && !vistosUuidLote.has(`${item.tipoCfdi}:${u}`)) {
+        vistosUuidLote.set(`${item.tipoCfdi}:${u}`, h);
+      }
       if (h) vistosHashLote.add(`${item.tipoCfdi}:${h}`);
       continue;
     }
@@ -395,11 +439,15 @@ export async function detectarDuplicadosLote(params: {
     const claveUuid = u ? `${item.tipoCfdi}:${u}` : "";
     const claveHash = h ? `${item.tipoCfdi}:${h}` : "";
     if (claveUuid && vistosUuidLote.has(claveUuid)) {
+      const hashPrevio = vistosUuidLote.get(claveUuid) ?? "";
+      const conflictoHash = Boolean(hashPrevio && h && hashPrevio !== h);
       porIndice.set(item.index, {
         duplicado: true,
         origen: "lote",
-        por: "uuid",
-        motivo: "Duplicado dentro de este lote: UUID repetido en la selección.",
+        por: conflictoHash ? "uuid_conflicto" : "uuid",
+        motivo: conflictoHash
+          ? "Duplicado dentro de este lote: UUID repetido con huella XML distinta."
+          : "Duplicado dentro de este lote: UUID repetido en la selección.",
       });
       duplicadosLote++;
       continue;
@@ -415,7 +463,7 @@ export async function detectarDuplicadosLote(params: {
       continue;
     }
 
-    if (claveUuid) vistosUuidLote.add(claveUuid);
+    if (claveUuid) vistosUuidLote.set(claveUuid, h);
     if (claveHash) vistosHashLote.add(claveHash);
   }
 
@@ -428,6 +476,7 @@ export async function detectarDuplicadosLote(params: {
     duplicadosServidor,
     duplicadosLote,
     nuevos,
+    verificacionServidorOk: advertencias.length === 0,
     ...(advertencias.length > 0 ? { advertencia: advertencias.join(" · ") } : {}),
   };
 }
