@@ -27,6 +27,7 @@ import { cargarEmpresasYActiva } from '@/kontia/hooks/useActiveEntity';
 import { NominaTabs } from '../components/nomina/NominaTabs';
 import { NominaSuaBatchExport } from '../components/nomina/NominaSuaBatchExport';
 import { NominaRecibosExportPanel } from '../components/nomina/NominaRecibosExportPanel';
+import { NominaXmlImportPanel } from '../components/nomina/NominaXmlImportPanel';
 import {
   buscarCobertura,
   conciliarDispersion,
@@ -76,8 +77,9 @@ const ETIQUETA_ESTADO: Record<string, string> = {
 };
 
 export function NominaPage() {
-  const { activeOrganization } = useAuth();
+  const { activeOrganization, user } = useAuth();
   const fileRef = useRef<HTMLInputElement>(null);
+  const [xmlImportVersion, setXmlImportVersion] = useState(0);
 
   const [legalEntityId, setLegalEntityId] = useState<string | null>(null);
   const [empresaNombre, setEmpresaNombre] = useState<string | null>(null);
@@ -535,6 +537,20 @@ export function NominaPage() {
         </div>
       </section>
 
+      {/* Importación masiva de recibos XML de nómina con deduplicación estricta */}
+      <div className="mt-6">
+        <NominaXmlImportPanel
+          organizationId={orgId}
+          legalEntityId={legalEntityId}
+          empresaRfc={empresaRfc}
+          userId={user?.id ?? null}
+          onImportado={() => {
+            setXmlImportVersion((v) => v + 1);
+            void cargar();
+          }}
+        />
+      </div>
+
       {/* Exportación directa de recibos de nómina por periodo (PDF y Excel) */}
       <div className="mt-6">
         <NominaRecibosExportPanel
@@ -543,6 +559,7 @@ export function NominaPage() {
           empresaNombre={empresaNombre}
           empresaRfc={empresaRfc}
           dispersiones={dispersiones}
+          refreshKey={xmlImportVersion}
         />
       </div>
 

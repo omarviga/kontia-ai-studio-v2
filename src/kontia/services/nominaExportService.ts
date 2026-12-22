@@ -17,6 +17,7 @@
  */
 import type { Content, CustomTableLayout, TDocumentDefinitions } from 'pdfmake/interfaces';
 import type { WorkBook, WorkSheet } from 'xlsx-js-style';
+import { diaSiguiente } from '@/kontia/lib/periodo';
 import { getSupabase } from '@/kontia/lib/supabase';
 import { renderPdf } from '@/kontia/services/pdfActa';
 import {
@@ -88,10 +89,27 @@ export interface MetaExportacionNomina {
   generadoEn?: string;
 }
 
+export interface ConteosRecibosNomina {
+  total: number;
+  vigentes: number;
+  cancelados: number;
+}
+
 export interface CargaRecibosNominaResultado {
   recibos: ReciboNominaExportable[];
   origenPrincipal: OrigenReciboNomina | 'vacio';
+  totalServidor?: number;
+  truncado?: boolean;
+  conteos?: ConteosRecibosNomina;
   advertencia?: string;
+}
+
+export const TAMANO_PAGINA_RECIBOS_NOMINA = 200;
+export const MAX_FILAS_RECIBOS_NOMINA = 5000;
+
+export function esReciboNominaCancelado(recibo: Pick<ReciboNominaExportable, 'estatusSat'>): boolean {
+  const s = (recibo.estatusSat ?? '').trim().toUpperCase();
+  return s.includes('CANCEL');
 }
 
 const MESES_ES = [
@@ -356,47 +374,204 @@ export function agruparRecibosPorPeriodo(recibos: ReciboNominaExportable[]): Per
     });
 }
 
+type SupabaseNominaClient = ReturnType<typeof getSupabase>;
+
+/**
+ * Calcula los conteos exactos del servidor (total, vigentes, cancelados)
+ * para los recibos CFDI tipo N acotados a organización, empresa y rango de fechas.
+ */
+export async function cargarConteosRecibosNomina(opts: {
+  organizationId: string;
+  legalEntityId: string;
+  desde?: string;
+  hasta?: string;
+  supabase?: SupabaseNominaClient;
+}): Promise<ConteosRecibosNomina | undefined> {
+  const sb = opts.supabase ?? getSupabase();
+  const baseQuery = (selectCols: string) => {
+    let q = sb
+      .from('fiscal_documents')
+      .select(selectCols, { count: 'exact', head: true })
+      .eq('tenant_id', opts.organizationId)
+      .eq('legal_entity_id', opts.legalEntityId)
+      .eq('cfdi_type', 'N')
+      .neq('workflow_status', 'REJECTED');
+    if (opts.desde) q = q.gte('issue_date', opts.desde);
+    if (opts.hasta) q = q.lt('issue_date', diaSiguiente(opts.hasta));
+    return q;
+  };
+
+  try {
+    const [totalRes, canceladosRes] = await Promise.all([
+      baseQuery('id'),
+      baseQuery('id, sat_metadata!inner(cancelled)').eq('sat_metadata.cancelled', true),
+    ]);
+    if (totalRes.error) return undefined;
+    const total = Number(totalRes.count ?? 0);
+    if (canceladosRes.error) {
+      return { total, vigentes: total, cancelados: 0 };
+    }
+    const cancelados = Math.min(total, Math.max(0, Number(canceladosRes.count ?? 0)));
+    return {
+      total,
+      vigentes: Math.max(0, total - cancelados),
+      cancelados,
+    };
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Carga recibos de nómina reales para la empresa activa.
- * Prioriza CFDI tipo N proyectados en DFN y usa dispersiones guardadas como respaldo.
+ * Prioriza CFDI tipo N proyectados en DFN y pagina en lotes de 200 desde el
+ * servidor para no truncar el periodo filtrado. Usa dispersiones como respaldo.
  */
 export async function cargarRecibosNominaPorPeriodo(params: {
   organizationId: string;
   legalEntityId: string;
   dispersiones?: DispersionListada[];
+  /** Fecha inicial del periodo (AAAA-MM-DD, inclusiva). */
+  desde?: string;
+  /** Fecha final del periodo (AAAA-MM-DD, inclusiva). */
+  hasta?: string;
+  /** Cuando es true, recorre todas las páginas del rango desde servidor (default true). */
+  cargarTodo?: boolean;
+  /** Tope de seguridad al cargar el periodo completo (default 5000). */
+  maxFilas?: number;
+  supabase?: SupabaseNominaClient;
 }): Promise<CargaRecibosNominaResultado> {
-  const sb = getSupabase();
+  const sb = params.supabase ?? getSupabase();
+  const cargarTodo = params.cargarTodo ?? true;
+  const maxFilas = params.maxFilas ?? MAX_FILAS_RECIBOS_NOMINA;
+  const desde = params.desde?.trim() || undefined;
+  const hasta = params.hasta?.trim() || undefined;
+  const hastaExclusiva = hasta ? diaSiguiente(hasta) : undefined;
   let dfnAdvertencia: string | undefined;
 
-  try {
-    const { data, error } = await sb
-      .from('fiscal_documents')
-      .select(
-        'id, uuid_cfdi, document_type, cfdi_type, issue_date, subtotal, discount, taxes_withheld, total, workflow_status, ' +
-          'fiscal_document_parties(role, rfc, business_name), ' +
-          'document_complements(payload), ' +
-          'sat_metadata(sat_status, cancelled)',
-      )
-      .eq('tenant_id', params.organizationId)
-      .eq('legal_entity_id', params.legalEntityId)
-      .eq('cfdi_type', 'N')
-      .neq('workflow_status', 'REJECTED')
-      .order('issue_date', { ascending: false });
+  const conteosPromise = cargarConteosRecibosNomina({
+    organizationId: params.organizationId,
+    legalEntityId: params.legalEntityId,
+    ...(desde ? { desde } : {}),
+    ...(hasta ? { hasta } : {}),
+    supabase: sb,
+  });
 
-    if (error) {
-      dfnAdvertencia = `No se pudieron leer CFDI tipo N de DFN (${error.message}).`;
-    } else if (Array.isArray(data) && data.length > 0) {
-      const recibos = data.map((row) =>
-        mapearDfnAReciboExportable(row as unknown as Record<string, unknown>),
-      );
-      return { recibos, origenPrincipal: 'cfdi_dfn' };
+  try {
+    const filasAcumuladas: Array<Record<string, unknown>> = [];
+    let offset = 0;
+    let totalServidor: number | undefined;
+    let truncado = false;
+
+    const selectCols =
+      'id, uuid_cfdi, document_type, cfdi_type, issue_date, subtotal, discount, taxes_withheld, total, workflow_status, ' +
+      'fiscal_document_parties(role, rfc, business_name), ' +
+      'document_complements(payload), ' +
+      'sat_metadata(sat_status, cancelled)';
+
+    while (true) {
+      const limitePagina = Math.min(TAMANO_PAGINA_RECIBOS_NOMINA, maxFilas - filasAcumuladas.length);
+      if (limitePagina <= 0) {
+        truncado = true;
+        break;
+      }
+
+      let query = sb
+        .from('fiscal_documents')
+        .select(selectCols, offset === 0 ? { count: 'exact' } : undefined)
+        .eq('tenant_id', params.organizationId)
+        .eq('legal_entity_id', params.legalEntityId)
+        .eq('cfdi_type', 'N')
+        .neq('workflow_status', 'REJECTED');
+
+      if (desde) query = query.gte('issue_date', desde);
+      if (hastaExclusiva) query = query.lt('issue_date', hastaExclusiva);
+
+      const orden = query.order('issue_date', { ascending: false });
+      const res =
+        typeof orden.range === 'function'
+          ? await orden.range(offset, offset + limitePagina - 1)
+          : await orden;
+
+      if (res.error) {
+        dfnAdvertencia = `No se pudieron leer CFDI tipo N de DFN (${res.error.message}).`;
+        break;
+      }
+
+      const lote = Array.isArray(res.data)
+        ? (res.data as unknown as Array<Record<string, unknown>>)
+        : [];
+      if (offset === 0 && typeof res.count === 'number') {
+        totalServidor = res.count;
+      }
+
+      filasAcumuladas.push(...lote);
+      offset += lote.length;
+
+      if (!cargarTodo || typeof orden.range !== 'function') break;
+      if (lote.length < limitePagina) break;
+      if (totalServidor !== undefined && offset >= totalServidor) break;
+      if (filasAcumuladas.length >= maxFilas) {
+        truncado = totalServidor === undefined || offset < totalServidor;
+        break;
+      }
+    }
+
+    const conteosServidor = await conteosPromise;
+
+    if (!dfnAdvertencia && filasAcumuladas.length > 0) {
+      const recibos = filasAcumuladas.map((row) => mapearDfnAReciboExportable(row));
+      const canceladosLocal = recibos.filter(esReciboNominaCancelado).length;
+      const totalFinal = conteosServidor?.total ?? totalServidor ?? recibos.length;
+      const canceladosFinal = conteosServidor?.cancelados ?? canceladosLocal;
+      const conteos: ConteosRecibosNomina = {
+        total: totalFinal,
+        vigentes: Math.max(0, totalFinal - canceladosFinal),
+        cancelados: canceladosFinal,
+      };
+      return {
+        recibos,
+        origenPrincipal: 'cfdi_dfn',
+        totalServidor: totalFinal,
+        truncado,
+        conteos,
+        ...(truncado
+          ? {
+              advertencia: `Se cargaron los primeros ${recibos.length} de ${totalFinal} recibos del periodo; acota el rango de fechas para ver el resto.`,
+            }
+          : {}),
+      };
+    }
+
+    // Si hay filtro de fechas activo y DFN respondió vacío sin error, no caemos a dispersiones de otros meses.
+    if (!dfnAdvertencia && (desde || hasta)) {
+      const dispersionesFiltradas = (params.dispersiones ?? []).filter((d) => {
+        const f = fechaSoloDia(d.period_date);
+        if (desde && f < desde) return false;
+        if (hasta && f > hasta) return false;
+        return true;
+      });
+      if (dispersionesFiltradas.length === 0) {
+        return {
+          recibos: [],
+          origenPrincipal: 'cfdi_dfn',
+          totalServidor: 0,
+          truncado: false,
+          conteos: { total: 0, vigentes: 0, cancelados: 0 },
+        };
+      }
     }
   } catch (err) {
     dfnAdvertencia = err instanceof Error ? err.message : 'Error consultando CFDI de nómina.';
   }
 
-  // Respaldo operativo: líneas de dispersiones bancarias reales persistidas.
-  const dispersiones = params.dispersiones ?? [];
+  // Respaldo operativo: líneas de dispersiones bancarias reales persistidas (respetando filtro de fechas).
+  const dispersiones = (params.dispersiones ?? []).filter((d) => {
+    const f = fechaSoloDia(d.period_date);
+    if (desde && f < desde) return false;
+    if (hasta && f > hasta) return false;
+    return true;
+  });
   if (dispersiones.length > 0) {
     const recibosDisp: ReciboNominaExportable[] = [];
     for (const d of dispersiones) {
@@ -433,6 +608,9 @@ export async function cargarRecibosNominaPorPeriodo(params: {
       return {
         recibos: recibosDisp,
         origenPrincipal: 'dispersion',
+        totalServidor: recibosDisp.length,
+        truncado: false,
+        conteos: { total: recibosDisp.length, vigentes: recibosDisp.length, cancelados: 0 },
         advertencia: dfnAdvertencia
           ? `${dfnAdvertencia} Mostrando líneas de dispersiones importadas.`
           : 'No hay CFDI tipo N en DFN todavía; se muestran las líneas de dispersiones bancarias importadas.',
@@ -443,6 +621,9 @@ export async function cargarRecibosNominaPorPeriodo(params: {
   return {
     recibos: [],
     origenPrincipal: 'vacio',
+    totalServidor: 0,
+    truncado: false,
+    conteos: { total: 0, vigentes: 0, cancelados: 0 },
     ...(dfnAdvertencia ? { advertencia: dfnAdvertencia } : {}),
   };
 }
