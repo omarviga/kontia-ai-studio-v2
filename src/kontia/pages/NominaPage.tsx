@@ -28,6 +28,7 @@ import { NominaTabs } from '../components/nomina/NominaTabs';
 import { NominaSuaBatchExport } from '../components/nomina/NominaSuaBatchExport';
 import { NominaRecibosExportPanel } from '../components/nomina/NominaRecibosExportPanel';
 import { NominaXmlImportPanel } from '../components/nomina/NominaXmlImportPanel';
+import { AuditoriaIsrPasoAPasoPanel } from '../components/nomina/AuditoriaIsrPasoAPasoPanel';
 import {
   buscarCobertura,
   conciliarDispersion,
@@ -559,6 +560,15 @@ export function NominaPage() {
           empresaNombre={empresaNombre}
           empresaRfc={empresaRfc}
           dispersiones={dispersiones}
+          refreshKey={xmlImportVersion}
+        />
+      </div>
+
+      {/* Auditoría paso a paso de retenciones ISR frente al Anexo 8 de la RMF */}
+      <div className="mt-6">
+        <AuditoriaIsrPasoAPasoPanel
+          organizationId={orgId}
+          legalEntityId={legalEntityId}
           refreshKey={xmlImportVersion}
         />
       </div>

@@ -66,10 +66,10 @@ export interface ReciboParaValidacionIsr {
 
 export interface ResultadoValidacionIsrItem {
   id: string;
-  uuid?: string;
-  numEmpleado?: string;
+  uuid?: string | undefined;
+  numEmpleado?: string | undefined;
   nombre: string;
-  rfc?: string;
+  rfc?: string | undefined;
   baseGravada: number;
   periodicidad: PeriodicidadNomina;
   isrDeclarado: number;
@@ -92,8 +92,89 @@ export interface ReporteValidacionIsr {
   detalles: ResultadoValidacionIsrItem[];
 }
 
+export interface RenglonTarifaAnexo8 {
+  rango: number;
+  limiteInferior: number;
+  limiteSuperior: number | null;
+  cuotaFija: number;
+  tasaMarginal: number;
+}
+
+export interface PasoAuditoriaIsr {
+  numero: number;
+  titulo: string;
+  formula: string;
+  valores: string;
+  resultado: string;
+  nota?: string;
+}
+
+export interface DesgloseIsrAnexo8 {
+  periodicidad: PeriodicidadNomina;
+  rangoIndex: number; // 1-indexed
+  baseGravada: number;
+  limiteInferior: number;
+  limiteSuperior: number | null;
+  excedente: number;
+  tasaMarginal: number;
+  impuestoMarginal: number;
+  cuotaFija: number;
+  isrEsperado: number;
+  tasaEfectiva: number;
+  isrDeclarado: number | null;
+  diferencia: number | null;
+  estado: 'correcto' | 'faltante' | 'exceso' | null;
+  tolerancia: number;
+  fundamento: string;
+  pasos: PasoAuditoriaIsr[];
+}
+
+export const TOLERANCIA_ISR_PESOS = 0.5;
+
+const fmtMxn = (n: number) =>
+  n.toLocaleString('es-MX', { style: 'currency', currency: 'MXN', minimumFractionDigits: 2 });
+
 function redondear2(n: number): number {
   return Math.round((n + Number.EPSILON) * 100) / 100;
+}
+
+/**
+ * Devuelve la tabla completa del Anexo 8 RMF para la periodicidad indicada
+ * con límites inferior/superior, cuota fija y tasa marginal.
+ */
+export function obtenerTablaIsrAnexo8(periodicidad: PeriodicidadNomina): RenglonTarifaAnexo8[] {
+  const tabla = TARIFAS_RMF[periodicidad] ?? TARIFAS_RMF.mensual;
+  return tabla.map(([limiteInferior, cuotaFija], idx) => {
+    const siguiente = tabla[idx + 1];
+    return {
+      rango: idx + 1,
+      limiteInferior,
+      limiteSuperior: siguiente ? redondear2(siguiente[0] - 0.01) : null,
+      cuotaFija,
+      tasaMarginal: TASAS_ISR[idx] ?? 0,
+    };
+  });
+}
+
+/**
+ * Normaliza la periodicidad proveniente de CFDI Nómina 1.2 (clave SAT o etiqueta)
+ * a una de las tarifas soportadas por el validador Anexo 8 RMF.
+ */
+export function mapearPeriodicidadNomina(valor: string | null | undefined): {
+  periodicidad: PeriodicidadNomina;
+  exacta: boolean;
+} {
+  const limpio = (valor ?? '').trim().toLowerCase();
+  if (limpio === '02' || limpio.includes('seman')) {
+    return { periodicidad: 'semanal', exacta: true };
+  }
+  if (limpio === '04' || limpio.includes('quinc')) {
+    return { periodicidad: 'quincenal', exacta: true };
+  }
+  if (limpio === '05' || limpio.includes('mens')) {
+    return { periodicidad: 'mensual', exacta: true };
+  }
+  return { periodicidad: 'quincenal', exacta: false };
 }
 
 export function calcularIsrAnexo8(baseGravada: number, periodicidad: PeriodicidadNomina): {
@@ -104,12 +185,141 @@ export function calcularIsrAnexo8(baseGravada: number, periodicidad: Periodicida
 } {
   const tabla = TARIFAS_RMF[periodicidad] ?? TARIFAS_RMF.mensual;
   const base = Math.max(0, baseGravada);
-  const indice = tabla.reduce((ultimo, [limite], index) => base >= limite ? index : ultimo, 0);
-  const [limite, fija] = tabla[indice];
-  const tasa = TASAS_ISR[indice];
+  const indice = tabla.reduce((ultimo, [limite], index) => (base >= limite ? index : ultimo), 0);
+  const fila = tabla[indice] ?? tabla[0] ?? [0.01, 0];
+  const [limite, fija] = fila;
+  const tasa = TASAS_ISR[indice] ?? TASAS_ISR[0] ?? 0;
   const marginal = (base - limite) * (tasa / 100);
   const isrEsperado = redondear2(fija + marginal);
   return { isrEsperado, tasa, limite, fija };
+}
+
+/**
+ * Construye la auditoría detallada paso a paso del cálculo de ISR conforme al
+ * Anexo 8 de la RMF 2026, incluyendo la conciliación opcional contra el ISR declarado.
+ */
+export function calcularDesgloseIsrAnexo8(
+  baseGravada: number,
+  periodicidad: PeriodicidadNomina,
+  isrDeclarado?: number | null,
+): DesgloseIsrAnexo8 {
+  const base = redondear2(Math.max(0, baseGravada));
+  const renglones = obtenerTablaIsrAnexo8(periodicidad);
+  const primerRenglon: RenglonTarifaAnexo8 = renglones[0] ?? {
+    rango: 1,
+    limiteInferior: 0.01,
+    limiteSuperior: null,
+    cuotaFija: 0,
+    tasaMarginal: 0,
+  };
+  const renglon = renglones.reduce(
+    (actual, r) => (base >= r.limiteInferior ? r : actual),
+    primerRenglon,
+  );
+  const excedente = base > 0 ? redondear2(Math.max(0, base - renglon.limiteInferior)) : 0;
+  const impuestoMarginal = redondear2(excedente * (renglon.tasaMarginal / 100));
+  const isrEsperado = base > 0 ? redondear2(renglon.cuotaFija + impuestoMarginal) : 0;
+  const tasaEfectiva = base > 0 ? redondear2((isrEsperado / base) * 100) : 0;
+
+  const tieneDeclarado = typeof isrDeclarado === 'number' && Number.isFinite(isrDeclarado);
+  const declaradoNorm = tieneDeclarado ? redondear2(isrDeclarado) : null;
+  const diferencia = declaradoNorm !== null ? redondear2(declaradoNorm - isrEsperado) : null;
+
+  let estado: DesgloseIsrAnexo8['estado'] = null;
+  if (diferencia !== null) {
+    if (Math.abs(diferencia) <= TOLERANCIA_ISR_PESOS) estado = 'correcto';
+    else if (diferencia < -TOLERANCIA_ISR_PESOS) estado = 'faltante';
+    else estado = 'exceso';
+  }
+
+  const limSupTxt =
+    renglon.limiteSuperior !== null ? fmtMxn(renglon.limiteSuperior) : 'En adelante';
+
+  const pasos: PasoAuditoriaIsr[] = [
+    {
+      numero: 1,
+      titulo: 'Base gravada del periodo',
+      formula: 'Base gravada = Percepciones gravadas',
+      valores: `Periodicidad: ${periodicidad}`,
+      resultado: fmtMxn(base),
+      nota:
+        base === 0
+          ? 'Base gravada en cero: no se genera impuesto a cargo conforme a tarifa.'
+          : 'Solo las percepciones gravadas integran la base del Art. 96 LISR.',
+    },
+    {
+      numero: 2,
+      titulo: 'Ubicación del renglón en Anexo 8 RMF',
+      formula: 'Límite inferior ≤ Base gravada ≤ Límite superior',
+      valores: `Renglón ${renglon.rango}: ${fmtMxn(renglon.limiteInferior)} a ${limSupTxt}`,
+      resultado: `Tasa ${renglon.tasaMarginal}%`,
+      nota: `Cuota fija asignada al renglón: ${fmtMxn(renglon.cuotaFija)}.`,
+    },
+    {
+      numero: 3,
+      titulo: 'Excedente sobre el límite inferior',
+      formula: 'Excedente = Base gravada − Límite inferior',
+      valores:
+        base === 0
+          ? `${fmtMxn(0)} (base en cero)`
+          : `${fmtMxn(base)} − ${fmtMxn(renglon.limiteInferior)}`,
+      resultado: fmtMxn(excedente),
+    },
+    {
+      numero: 4,
+      titulo: 'Impuesto marginal',
+      formula: 'Impuesto marginal = Excedente × (% sobre excedente)',
+      valores: `${fmtMxn(excedente)} × ${renglon.tasaMarginal}%`,
+      resultado: fmtMxn(impuestoMarginal),
+    },
+    {
+      numero: 5,
+      titulo: 'ISR determinado según tarifa (Anexo 8)',
+      formula: 'ISR esperado = Cuota fija + Impuesto marginal',
+      valores:
+        base === 0
+          ? `${fmtMxn(0)} (base en cero)`
+          : `${fmtMxn(renglon.cuotaFija)} + ${fmtMxn(impuestoMarginal)}`,
+      resultado: fmtMxn(isrEsperado),
+      nota: `Tasa efectiva resultante: ${tasaEfectiva.toFixed(2)}%.`,
+    },
+  ];
+
+  if (declaradoNorm !== null && diferencia !== null && estado !== null) {
+    pasos.push({
+      numero: 6,
+      titulo: 'Conciliación contra ISR retenido declarado',
+      formula: 'Diferencia = ISR declarado − ISR esperado',
+      valores: `${fmtMxn(declaradoNorm)} − ${fmtMxn(isrEsperado)}`,
+      resultado: `${diferencia > 0 ? '+' : ''}${fmtMxn(diferencia)}`,
+      nota:
+        estado === 'correcto'
+          ? `Dentro de la tolerancia de redondeo (±${fmtMxn(TOLERANCIA_ISR_PESOS)}).`
+          : estado === 'faltante'
+            ? 'Retención inferior a la tarifa vigente del Anexo 8 RMF.'
+            : 'Retención superior a la tarifa vigente del Anexo 8 RMF.',
+    });
+  }
+
+  return {
+    periodicidad,
+    rangoIndex: renglon.rango,
+    baseGravada: base,
+    limiteInferior: renglon.limiteInferior,
+    limiteSuperior: renglon.limiteSuperior,
+    excedente,
+    tasaMarginal: renglon.tasaMarginal,
+    impuestoMarginal,
+    cuotaFija: renglon.cuotaFija,
+    isrEsperado,
+    tasaEfectiva,
+    isrDeclarado: declaradoNorm,
+    diferencia,
+    estado,
+    tolerancia: TOLERANCIA_ISR_PESOS,
+    fundamento: `Anexo 8 RMF 2026 (${periodicidad}) · Renglón ${renglon.rango} · Límite inf. ${fmtMxn(renglon.limiteInferior)} · Cuota fija ${fmtMxn(renglon.cuotaFija)} · Tasa ${renglon.tasaMarginal}%`,
+    pasos,
+  };
 }
 
 export function validarRetencionesIsrNomina(recibos: ReciboParaValidacionIsr[]): ReporteValidacionIsr {
