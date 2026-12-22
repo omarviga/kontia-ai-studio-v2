@@ -24,6 +24,8 @@ import { getSupabase } from '@/kontia/lib/supabase';
 import { Page, PageHeader } from '@/kontia/components/ui/page';
 import { Panel, PanelHeader } from '@/kontia/components/ui/panel';
 import { Button } from '@/kontia/components/ui/button';
+import { ErrorAmigable } from '@/kontia/components/ui/error-amigable';
+import { errorParaUsuario, registrarError } from '@/kontia/lib/erroresUsuario';
 import { Badge } from '@/kontia/components/ui/badge';
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/kontia/components/ui/table';
 
@@ -99,7 +101,11 @@ export default function CatalogoCuentasPage() {
       setCuentas((cuentasRes.data ?? []) as Cuenta[]);
       setGrupos((gruposRes.data ?? []) as GrupoSat[]);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'No se pudo cargar el catálogo.');
+      // El detalle técnico (p. ej. «column … does not exist») solo va al registro;
+      // el usuario ve «No se pudo cargar el catálogo de cuentas» + Reintentar.
+      const amigable = errorParaUsuario(e, 'No se pudo cargar el catálogo de cuentas.');
+      registrarError('catalogo/cargar', amigable.tecnico);
+      setError(amigable.mensaje);
     } finally {
       setCargando(false);
     }
@@ -169,7 +175,9 @@ export default function CatalogoCuentasPage() {
       setCreando(false); setEditando(null);
       await cargar();
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'No se pudo guardar la cuenta.');
+      const amigable = errorParaUsuario(e, 'No se pudo guardar la cuenta.');
+      registrarError('catalogo/guardar', amigable.tecnico);
+      setError(amigable.mensaje);
     } finally {
       setGuardando(false);
     }
@@ -185,7 +193,9 @@ export default function CatalogoCuentasPage() {
       setAviso(c.is_active ? 'Cuenta desactivada. Las pólizas existentes no cambian.' : 'Cuenta reactivada.');
       await cargar();
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'No se pudo cambiar el estado.');
+      const amigable = errorParaUsuario(e, 'No se pudo cambiar el estado de la cuenta.');
+      registrarError('catalogo/alternar-activa', amigable.tecnico);
+      setError(amigable.mensaje);
     } finally {
       setGuardando(false);
     }
@@ -200,7 +210,9 @@ export default function CatalogoCuentasPage() {
       if (e) throw new Error(e.message);
       setEmpresas((data ?? []) as Array<{ id: string; legal_name: string }>);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'No se pudieron listar las empresas.');
+      const amigable = errorParaUsuario(e, 'No se pudieron listar las empresas.');
+      registrarError('catalogo/listar-empresas', amigable.tecnico);
+      setError(amigable.mensaje);
     }
   }
 
@@ -232,7 +244,9 @@ export default function CatalogoCuentasPage() {
       setCopiarOpen(false);
       await cargar();
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'No se pudo copiar el catálogo.');
+      const amigable = errorParaUsuario(e, 'No se pudo copiar el catálogo.');
+      registrarError('catalogo/copiar', amigable.tecnico);
+      setError(amigable.mensaje);
     } finally {
       setGuardando(false);
     }
@@ -257,7 +271,7 @@ export default function CatalogoCuentasPage() {
         <div className="flex items-end"><p className="font-body-sm text-on-surface-variant" role="status">{visibles.length} de {cuentas.length}</p></div>
       </div>
 
-      {error && <p role="alert" className="rounded-lg bg-error-container/40 p-2 font-body-sm text-error">{error}</p>}
+      {error && <ErrorAmigable compacto mensaje={error} onRetry={() => void cargar()} />}
       {aviso && <p role="status" className="rounded-lg bg-success-container/40 p-2 font-body-sm text-success">{aviso}</p>}
       {cargando && <p role="status" className="font-body-sm text-on-surface-variant">Cargando catálogo…</p>}
 
