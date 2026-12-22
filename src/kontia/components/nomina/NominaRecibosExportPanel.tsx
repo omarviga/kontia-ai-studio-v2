@@ -35,6 +35,7 @@ export interface NominaRecibosExportPanelProps {
   empresaNombre?: string | null;
   empresaRfc?: string | null;
   dispersiones?: DispersionListada[];
+  refreshKey?: number;
 }
 
 export function NominaRecibosExportPanel({
@@ -43,6 +44,7 @@ export function NominaRecibosExportPanel({
   empresaNombre,
   empresaRfc,
   dispersiones = EMPTY_DISPERSIONES,
+  refreshKey = 0,
 }: NominaRecibosExportPanelProps) {
   const [recibos, setRecibos] = useState<ReciboNominaExportable[]>([]);
   const [origen, setOrigen] = useState<OrigenReciboNomina | 'vacio'>('vacio');
@@ -84,7 +86,7 @@ export function NominaRecibosExportPanel({
       setCargando(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [organizationId, legalEntityId, dispersionesKey]);
+  }, [organizationId, legalEntityId, dispersionesKey, refreshKey]);
 
   useEffect(() => {
     void cargar();
@@ -256,11 +258,12 @@ export function NominaRecibosExportPanel({
             Sin recibos de nómina para exportar en esta empresa.
           </p>
           <p className="font-label-xs text-on-surface-variant">
-            Carga tus XML de nómina tipo N en la{' '}
+            Importa un paquete ZIP o archivos XML de nómina tipo N arriba en esta misma pantalla,
+            cárgalos desde la{' '}
             <Link to="/facturas" className="underline text-primary font-medium">
               Bandeja de Facturas
             </Link>{' '}
-            o importa un archivo de dispersión / export de 20 campos en esta misma pantalla.
+            o sube una dispersión / export de 20 campos.
           </p>
         </div>
       ) : (
