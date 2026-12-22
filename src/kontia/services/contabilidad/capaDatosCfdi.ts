@@ -49,9 +49,21 @@ export interface FiltrosBandejaCfdi {
   estadoOperativo?: string;
   estadoContable?: string;
   estadoFiscal?: string;
+  /** RFC de la empresa activa para calcular conteos reales Emitidas/Recibidas. */
+  rfc?: string;
+  /** Cuando es true, pagina y carga todos los registros del filtro/periodo desde servidor. */
+  cargarTodo?: boolean;
+  /** Tope de seguridad cuando cargarTodo es true (default 2000). */
+  maxFilas?: number;
   /** Paginación. */
   limite?: number;
   offset?: number;
+}
+
+export interface ConteosDireccionCfdi {
+  todas: number;
+  emitidas: number;
+  recibidas: number;
 }
 
 export interface ResultadoBandejaCfdi {
@@ -59,6 +71,8 @@ export interface ResultadoBandejaCfdi {
   total: number;
   limite: number;
   offset: number;
+  conteos?: ConteosDireccionCfdi;
+  truncado?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -181,6 +195,78 @@ export function mapearFilasACfdisUnificados(filas: FilasBandejaCfdi): CfdiUnific
   });
 }
 
+const TAMANO_PAGINA_PERIODO = 200;
+const TAMANO_LOTE_IN = 100;
+
+function enLotes<T>(lista: T[], tamano = TAMANO_LOTE_IN): T[][] {
+  const salida: T[][] = [];
+  for (let i = 0; i < lista.length; i += tamano) {
+    salida.push(lista.slice(i, i + tamano));
+  }
+  return salida;
+}
+
+/**
+ * Obtiene los conteos exactos del servidor (Todas, Emitidas, Recibidas)
+ * respetando el filtro de fechas activo (`desde` / `hasta`).
+ */
+export async function cargarConteosCfdisPorDireccion(opts: {
+  organizationId: string;
+  legalEntityId: string;
+  rfc?: string;
+  desde?: string;
+  hasta?: string;
+}): Promise<ConteosDireccionCfdi> {
+  const sb = getSupabase();
+  const baseQuery = () => {
+    let q = sb
+      .from("cfdi_documents")
+      .select("id", { count: "exact", head: true })
+      .eq("organization_id", opts.organizationId)
+      .eq("legal_entity_id", opts.legalEntityId);
+    if (opts.desde) q = q.gte("issue_date", opts.desde);
+    if (opts.hasta) q = q.lt("issue_date", diaSiguiente(opts.hasta));
+    return q;
+  };
+
+  let rfcNorm = (opts.rfc ?? "").trim().toUpperCase();
+  if (!rfcNorm) {
+    const { data: entidad } = await sb
+      .from("legal_entities")
+      .select("rfc")
+      .eq("id", opts.legalEntityId)
+      .eq("organization_id", opts.organizationId)
+      .maybeSingle();
+    rfcNorm = String(entidad?.rfc ?? "")
+      .trim()
+      .toUpperCase();
+  }
+
+  const [todasRes, emitidasRes, recibidasRes] = await requestDeadline(
+    (signal) =>
+      Promise.all([
+        baseQuery().abortSignal(signal),
+        rfcNorm
+          ? baseQuery().eq("issuer_rfc", rfcNorm).abortSignal(signal)
+          : Promise.resolve({ count: 0, error: null }),
+        rfcNorm
+          ? baseQuery().eq("receiver_rfc", rfcNorm).neq("issuer_rfc", rfcNorm).abortSignal(signal)
+          : Promise.resolve({ count: 0, error: null }),
+      ]),
+    DEADLINE_BANDEJA,
+  );
+
+  if (todasRes.error) throw new Error(`Contando CFDI: ${todasRes.error.message}`);
+  if (emitidasRes.error) throw new Error(`Contando emitidas: ${emitidasRes.error.message}`);
+  if (recibidasRes.error) throw new Error(`Contando recibidas: ${recibidasRes.error.message}`);
+
+  return {
+    todas: todasRes.count ?? 0,
+    emitidas: emitidasRes.count ?? 0,
+    recibidas: recibidasRes.count ?? 0,
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Capa de datos (consultas por lote, sin N+1)
 // ---------------------------------------------------------------------------
@@ -188,51 +274,96 @@ export async function cargarCfdisUnificados(
   opts: FiltrosBandejaCfdi,
 ): Promise<ResultadoBandejaCfdi> {
   const sb = getSupabase();
-  const limite = opts.limite ?? 50;
-  const offset = opts.offset ?? 0;
+  const limite = opts.cargarTodo ? (opts.maxFilas ?? 2000) : (opts.limite ?? 50);
+  const offset = opts.cargarTodo ? 0 : (opts.offset ?? 0);
 
-  let q = sb
-    .from("cfdi_documents")
-    .select(
-      "id, uuid, version, issue_date, issuer_rfc, issuer_name, receiver_rfc, receiver_name, subtotal_amount, total_amount, iva_amount, ieps_amount, ret_isr, ret_iva, currency, exchange_rate, sat_status, sello_sat_status, sello_sat_reason, xml_hash, cfdi_type, payment_method, payment_form, raw_data, series, folio, issuer_tax_regime, receiver_tax_regime, receiver_uso_cfdi",
-      { count: "exact" },
-    )
-    .eq("organization_id", opts.organizationId)
-    .eq("legal_entity_id", opts.legalEntityId);
-  if (opts.cfdiType) q = q.eq("cfdi_type", opts.cfdiType);
-  // Dirección real: el tipo (I/E/P) NO dice si la entidad emitió o recibió.
-  if (opts.direccion) {
+  let rfcEntidad = (opts.rfc ?? "").trim().toUpperCase();
+  if (opts.direccion && !rfcEntidad) {
     const { data: entidad } = await sb
       .from("legal_entities")
       .select("rfc")
       .eq("id", opts.legalEntityId)
       .eq("organization_id", opts.organizationId)
       .maybeSingle();
-    const rfc = String(entidad?.rfc ?? "")
+    rfcEntidad = String(entidad?.rfc ?? "")
       .trim()
       .toUpperCase();
-    if (rfc) {
-      q = opts.direccion === "emitida" ? q.eq("issuer_rfc", rfc) : q.eq("receiver_rfc", rfc);
-    }
   }
-  if (opts.uuid) q = q.eq("uuid", opts.uuid);
-  if (opts.id) q = q.eq("id", opts.id);
-  if (opts.desde) q = q.gte("issue_date", opts.desde);
-  // `hasta` es fecha sola (YYYY-MM-DD) e `issue_date` es timestamptz: `<= '2026-01-31'`
-  // es `<= 2026-01-31 00:00:00` y deja fuera los CFDI emitidos ese día durante el día
-  // (p. ej. los 11 del 31/01/2026). Límite exclusivo del día siguiente.
-  if (opts.hasta) q = q.lt("issue_date", diaSiguiente(opts.hasta));
-  q = q
-    .order("issue_date", { ascending: false })
-    .order("id")
-    .range(offset, offset + limite - 1);
 
-  const {
-    data: docs,
-    error: errDocs,
-    count,
-  } = await requestDeadline((signal) => q.abortSignal(signal), DEADLINE_BANDEJA);
-  if (errDocs) throw new Error(`Leyendo CFDI: ${errDocs.message}`);
+  const construirQueryDocs = (rangoInicio: number, rangoFin: number, conCount: boolean) => {
+    let q = sb
+      .from("cfdi_documents")
+      .select(
+        "id, uuid, version, issue_date, issuer_rfc, issuer_name, receiver_rfc, receiver_name, subtotal_amount, total_amount, iva_amount, ieps_amount, ret_isr, ret_iva, currency, exchange_rate, sat_status, sello_sat_status, sello_sat_reason, xml_hash, cfdi_type, payment_method, payment_form, raw_data, series, folio, issuer_tax_regime, receiver_tax_regime, receiver_uso_cfdi",
+        conCount ? { count: "exact" } : undefined,
+      )
+      .eq("organization_id", opts.organizationId)
+      .eq("legal_entity_id", opts.legalEntityId);
+    if (opts.cfdiType) q = q.eq("cfdi_type", opts.cfdiType);
+    if (opts.direccion && rfcEntidad) {
+      q =
+        opts.direccion === "emitida"
+          ? q.eq("issuer_rfc", rfcEntidad)
+          : q.eq("receiver_rfc", rfcEntidad);
+    }
+    if (opts.uuid) q = q.eq("uuid", opts.uuid);
+    if (opts.id) q = q.eq("id", opts.id);
+    if (opts.desde) q = q.gte("issue_date", opts.desde);
+    // `hasta` es fecha sola (YYYY-MM-DD) e `issue_date` es timestamptz: `<= '2026-01-31'`
+    // es `<= 2026-01-31 00:00:00` y deja fuera los CFDI emitidos ese día durante el día.
+    if (opts.hasta) q = q.lt("issue_date", diaSiguiente(opts.hasta));
+    return q
+      .order("issue_date", { ascending: false })
+      .order("id")
+      .range(rangoInicio, rangoFin);
+  };
+
+  let docs: Array<Record<string, unknown>> = [];
+  let count: number | null = null;
+  let truncado = false;
+
+  if (opts.cargarTodo) {
+    const maxFilas = opts.maxFilas ?? 2000;
+    for (let inicio = 0; inicio < maxFilas; inicio += TAMANO_PAGINA_PERIODO) {
+      const fin = Math.min(inicio + TAMANO_PAGINA_PERIODO - 1, maxFilas - 1);
+      const q = construirQueryDocs(inicio, fin, inicio === 0);
+      const {
+        data: lote,
+        error: errLote,
+        count: totalLote,
+      } = await requestDeadline((signal) => q.abortSignal(signal), DEADLINE_BANDEJA);
+      if (errLote) throw new Error(`Leyendo CFDI: ${errLote.message}`);
+      if (inicio === 0) count = totalLote ?? null;
+      const filasLote = (lote ?? []) as Array<Record<string, unknown>>;
+      docs.push(...filasLote);
+      if (filasLote.length < fin - inicio + 1) break;
+      if (count !== null && docs.length >= count) break;
+      if (docs.length >= maxFilas && (count === null || count > maxFilas)) {
+        truncado = true;
+        break;
+      }
+    }
+  } else {
+    const q = construirQueryDocs(offset, offset + limite - 1, true);
+    const {
+      data: lote,
+      error: errDocs,
+      count: totalDocs,
+    } = await requestDeadline((signal) => q.abortSignal(signal), DEADLINE_BANDEJA);
+    if (errDocs) throw new Error(`Leyendo CFDI: ${errDocs.message}`);
+    docs = (lote ?? []) as Array<Record<string, unknown>>;
+    count = totalDocs ?? null;
+  }
+
+  const conteos = opts.cargarTodo
+    ? await cargarConteosCfdisPorDireccion({
+        organizationId: opts.organizationId,
+        legalEntityId: opts.legalEntityId,
+        rfc: rfcEntidad || undefined,
+        desde: opts.desde,
+        hasta: opts.hasta,
+      }).catch(() => undefined)
+    : undefined;
   const documentos = (docs ?? []).map(
     (d): FilaDocumentoCfdi & { id: string; cfdiType: string } => ({
       id: String(d.id),
@@ -282,59 +413,94 @@ export async function cargarCfdisUnificados(
       folio: d.folio === null || d.folio === undefined ? null : String(d.folio),
     }),
   );
-  if (documentos.length === 0) return { items: [], total: count ?? 0, limite, offset };
+  if (documentos.length === 0) {
+    return {
+      items: [],
+      total: count ?? 0,
+      limite,
+      offset,
+      ...(conteos ? { conteos } : {}),
+      ...(truncado ? { truncado } : {}),
+    };
+  }
 
   const ids = documentos.map((d) => d.id);
   const uuids = documentos.map((d) => d.uuid);
   // cfdi_relations referencia el documento por id interno; el mapper trabaja con el UUID.
   const uuidPorId = new Map(documentos.map((d) => [d.id, d.uuid]));
 
-  const [conceptosRes, metadataRes, relacionesRes, expensesRes, taxRes, propuestasRes] =
-    await requestDeadline(
-      (signal) =>
-        Promise.all([
-          sb
-            .from("cfdi_conceptos")
-            .select(
-              "cfdi_document_id, numero, clave_prodserv, descripcion_cfdi, importe, iva_importe, clasificacion_naturaleza, naturaleza_confirmada",
-            )
-            .in("cfdi_document_id", ids)
-            .abortSignal(signal),
-          sb
-            .from("sat_metadata_documents")
-            .select("uuid, estatus, fecha_cancelacion")
-            .in("uuid", uuids)
-            .abortSignal(signal),
-          sb
-            .from("cfdi_relations")
-            .select("source_cfdi_id, related_cfdi_uuid, relation_type")
-            .in("source_cfdi_id", ids)
-            .abortSignal(signal),
-          sb
-            .from("expenses")
-            .select("cfdi_uuid, source_line, cuenta_id, deducible, poliza_id")
-            .in("cfdi_uuid", uuids)
-            .abortSignal(signal),
-          sb
-            .from("tax_classifications")
-            .select("cfdi_document_id, result, status")
-            .eq("organization_id", opts.organizationId)
-            .in("cfdi_document_id", ids)
-            .abortSignal(signal),
+  const consultarEnLotes = async <T extends Record<string, unknown>>(
+    valores: string[],
+    ejecutar: (lote: string[], signal: AbortSignal) => PromiseLike<{ data: T[] | null }>,
+  ): Promise<T[]> => {
+    const salida: T[] = [];
+    for (const lote of enLotes(valores)) {
+      const res = await requestDeadline((signal) => ejecutar(lote, signal), DEADLINE_BANDEJA);
+      if (Array.isArray(res.data)) salida.push(...res.data);
+    }
+    return salida;
+  };
+
+  const [conceptosData, metadataData, relacionesData, expensesData, taxData, propuestasData] =
+    await Promise.all([
+      consultarEnLotes(ids, (lote, signal) =>
+        sb
+          .from("cfdi_conceptos")
+          .select(
+            "cfdi_document_id, numero, clave_prodserv, descripcion_cfdi, importe, iva_importe, clasificacion_naturaleza, naturaleza_confirmada",
+          )
+          .in("cfdi_document_id", lote)
+          .abortSignal(signal),
+      ),
+      consultarEnLotes(uuids, (lote, signal) =>
+        sb
+          .from("sat_metadata_documents")
+          .select("uuid, estatus, fecha_cancelacion")
+          .in("uuid", lote)
+          .abortSignal(signal),
+      ),
+      consultarEnLotes(ids, (lote, signal) =>
+        sb
+          .from("cfdi_relations")
+          .select("source_cfdi_id, related_cfdi_uuid, relation_type")
+          .in("source_cfdi_id", lote)
+          .abortSignal(signal),
+      ),
+      consultarEnLotes(uuids, (lote, signal) =>
+        sb
+          .from("expenses")
+          .select("cfdi_uuid, source_line, cuenta_id, deducible, poliza_id")
+          .in("cfdi_uuid", lote)
+          .abortSignal(signal),
+      ),
+      consultarEnLotes(ids, (lote, signal) =>
+        sb
+          .from("tax_classifications")
+          .select("cfdi_document_id, result, status")
+          .eq("organization_id", opts.organizationId)
+          .in("cfdi_document_id", lote)
+          .abortSignal(signal),
+      ),
+      consultarEnLotes(
+        ids.map((id) => "cfdi:" + id),
+        (lote, signal) =>
           sb
             .from("accounting_proposals")
             .select("source_key")
             .eq("organization_id", opts.organizationId)
             .eq("legal_entity_id", opts.legalEntityId)
             .eq("status", "posted")
-            .in(
-              "source_key",
-              ids.map((id) => "cfdi:" + id),
-            )
+            .in("source_key", lote)
             .abortSignal(signal),
-        ]),
-      DEADLINE_BANDEJA,
-    );
+      ),
+    ]);
+
+  const conceptosRes = { data: conceptosData };
+  const metadataRes = { data: metadataData };
+  const relacionesRes = { data: relacionesData };
+  const expensesRes = { data: expensesData };
+  const taxRes = { data: taxData };
+  const propuestasRes = { data: propuestasData };
 
   const filas: FilasBandejaCfdi = {
     documentos,
@@ -391,7 +557,14 @@ export async function cargarCfdisUnificados(
     return true;
   });
 
-  return { items: filtrados, total: count ?? 0, limite, offset };
+  return {
+    items: filtrados,
+    total: count ?? 0,
+    limite,
+    offset,
+    ...(conteos ? { conteos } : {}),
+    ...(truncado ? { truncado } : {}),
+  };
 }
 
 // ---------------------------------------------------------------------------
