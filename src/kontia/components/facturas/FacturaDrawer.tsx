@@ -41,6 +41,7 @@ import {
 import { HallazgosFiscales } from "./HallazgosFiscales";
 import { SeccionRetenciones } from "./SeccionRetenciones";
 import { EscudoFiscalPanel } from "./EscudoFiscalPanel";
+import { errorParaUsuario, registrarError } from "@/kontia/lib/erroresUsuario";
 import {
   evaluarEscudoFiscalCfdi,
   type DiagnosticoEscudoFiscal,
@@ -121,6 +122,7 @@ export function FacturaDrawer({
   const [elegidoManual, setElegidoManual] = useState<SatGroup | null>(null);
   const [catalogoSat, setCatalogoSat] = useState<SatGroup[] | null>(null);
   const [cargandoCatalogo, setCargandoCatalogo] = useState(false);
+  const [retryCatalogoSat, setRetryCatalogoSat] = useState(0);
   const [busquedaPicker, setBusquedaPicker] = useState("");
   // B4.1: rama y submódulo capturados en pantalla. Sin ellos B4 nunca aprende en
   // el flujo manual, porque el motor no los sugiere cuando no hay regla.
@@ -162,8 +164,9 @@ export function FacturaDrawer({
       .then((diag) => {
         if (vivo) setEscudoFiscal(diag);
       })
-      .catch(() => {
+      .catch((e) => {
         if (vivo) setEscudoFiscal(null);
+        registrarError("drawer/escudo-fiscal", e);
       })
       .finally(() => {
         if (vivo) setCargandoEscudo(false);
@@ -210,7 +213,11 @@ export function FacturaDrawer({
         }
       })
       .catch((e) => {
-        if (vivo) setError(e instanceof Error ? e.message : "No se pudo clasificar el CFDI.");
+        if (!vivo) return;
+        // Nunca mostrar «column … does not exist»: mensaje corto + detalle al registro.
+        const amigable = errorParaUsuario(e, "No se pudo clasificar el CFDI.");
+        registrarError("drawer/clasificar", amigable.tecnico);
+        setError(amigable.mensaje);
       })
       .finally(() => {
         if (vivo) setCargando(false);
@@ -227,9 +234,31 @@ export function FacturaDrawer({
     setCargandoCatalogo(true);
     cargarSatGroups(true)
       .then(setCatalogoSat)
-      .catch((e) => setError(e instanceof Error ? e.message : "No se pudo cargar el catálogo SAT."))
+      .catch((e) => {
+        const amigable = errorParaUsuario(e, "No se pudo cargar el catálogo de cuentas SAT.");
+        registrarError("drawer/catalogo-sat", amigable.tecnico);
+        setError(amigable.mensaje);
+      })
       .finally(() => setCargandoCatalogo(false));
   }, [modo, catalogoSat]);
+
+  // Reintento explícito del catálogo SAT tras un fallo de carga: el botón
+  // «Reintentar» sube el contador; nunca se muestra el error crudo en pantalla.
+  useEffect(() => {
+    if (retryCatalogoSat === 0) return;
+    if (modo !== "cambiar" || catalogoSat) return;
+    setCargandoCatalogo(true);
+    setError("");
+    cargarSatGroups(true)
+      .then(setCatalogoSat)
+      .catch((e) => {
+        const amigable = errorParaUsuario(e, "No se pudo cargar el catálogo de cuentas SAT.");
+        registrarError("drawer/catalogo-sat/reintento", amigable.tecnico);
+        setError(amigable.mensaje);
+      })
+      .finally(() => setCargandoCatalogo(false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [retryCatalogoSat]);
 
   const esMixto = useMemo(() => {
     if (conceptos.length <= 1) return false;
