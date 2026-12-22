@@ -38,11 +38,7 @@ import { cargarRiesgo69B, estadoLista69B, type EstadoLista69B } from '@/kontia/s
 import type { Resultado69B } from '@/kontia/shared69b/listas69b';
 import { radar69B } from '@/kontia/services/radar69bService';
 import { cargarProyeccionFiscal, type ProyeccionFiscalCargada } from '@/kontia/services/proyeccionFiscalService';
-import {
-  crearEnlacePortal,
-  diasRestantes,
-  revocarEnlacePortal,
-} from '@/kontia/services/portalCompartido';
+import { PortalCompartidoPanel } from '@/kontia/components/PortalCompartidoPanel';
 import { Button } from '@/kontia/components/ui/button';
 import { Skeleton } from '@/kontia/components/ui/loading';
 import { obtenerSaldoBancarioConciliadoAuto, type SaldoBancarioConciliado } from '@/kontia/services/contabilidad/saldoBancarioService';
@@ -77,10 +73,7 @@ export default function InteligenciaPage() {
   const [errorProyeccion, setErrorProyeccion] = useState<string | null>(null);
   const [legalEntityId, setLegalEntityId] = useState<string | null>(null);
   const [saldoConciliado, setSaldoConciliado] = useState<SaldoBancarioConciliado | null>(null);
-  const [enlacePortal, setEnlacePortal] = useState<{ id: string; url: string; expiresAt: string; dias: number } | null>(null);
-  const [creandoEnlace, setCreandoEnlace] = useState(false);
-  const [errorPortal, setErrorPortal] = useState<string | null>(null);
-  const [copiado, setCopiado] = useState(false);
+  const [panelPortalAbierto, setPanelPortalAbierto] = useState(false);
   const [periodo, setPeriodo] = useState<string | null>(null);
   const [actualizandoPeriodo, setActualizandoPeriodo] = useState(false);
   const [completandoFondo, setCompletandoFondo] = useState(false);
@@ -275,46 +268,6 @@ export default function InteligenciaPage() {
     return [...meses].sort().reverse();
   }, [pulso]);
   const puedeCompartir = ['owner', 'admin', 'accountant'].includes(activeRole ?? '');
-
-  const compartirPortal = async () => {
-    if (!orgId || !legalEntityId) return;
-    setCreandoEnlace(true);
-    setErrorPortal(null);
-    try {
-      const enlace = await crearEnlacePortal({
-        organizationId: orgId,
-        legalEntityId,
-        dias: 7,
-      });
-      setEnlacePortal({ id: enlace.id, url: enlace.url, expiresAt: enlace.expiresAt, dias: enlace.dias });
-    } catch (e) {
-      setErrorPortal((e as Error).message);
-    } finally {
-      setCreandoEnlace(false);
-    }
-  };
-
-  const copiarEnlace = async () => {
-    if (!enlacePortal) return;
-    try {
-      await navigator.clipboard.writeText(enlacePortal.url);
-      setCopiado(true);
-      setTimeout(() => setCopiado(false), 2000);
-    } catch {
-      /* el usuario puede copiar del campo */
-    }
-  };
-
-  const revocarEnlace = async () => {
-    if (!enlacePortal) return;
-    setErrorPortal(null);
-    try {
-      await revocarEnlacePortal(enlacePortal.id);
-      setEnlacePortal(null);
-    } catch (e) {
-      setErrorPortal((e as Error).message);
-    }
-  };
   const TONO_RADAR: Record<'bajo' | 'medio' | 'alto', TonoStats> = {
     bajo: 'positive',
     medio: 'warning',
@@ -361,49 +314,25 @@ export default function InteligenciaPage() {
             Fases 1 y 3
           </Badge>
           {puedeCompartir && (
-            <Button size="sm" variant="outline" onClick={() => void compartirPortal()} disabled={creandoEnlace || !legalEntityId}>
-              {creandoEnlace ? 'Generando…' : 'Compartir con el cliente'}
+            <Button
+              size="sm"
+              variant={panelPortalAbierto ? 'default' : 'outline'}
+              onClick={() => setPanelPortalAbierto((v) => !v)}
+              disabled={!legalEntityId}
+            >
+              {panelPortalAbierto ? 'Ocultar enlaces' : 'Compartir con el cliente'}
             </Button>
           )}
         </div>
       </header>
 
-      {enlacePortal && (
-        <section className="rounded-xl border border-primary/50 bg-surface-container-lowest p-space-md">
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <div>
-              <p className="font-label-sm font-semibold">Enlace para el dueño</p>
-              <p className="font-body-sm text-on-surface-variant">
-                Solo agregados: sin CFDI, pólizas ni configuración. Expira en{' '}
-                {Math.max(0, diasRestantes(enlacePortal.expiresAt, new Date().toISOString()))} día(s) o al
-                revocarlo.
-              </p>
-            </div>
-            <Badge variant="success" size="sm">
-              Activo
-            </Badge>
-          </div>
-          <div className="mt-2 flex flex-wrap items-center gap-2">
-            <input
-              readOnly
-              value={enlacePortal.url}
-              aria-label="Enlace del portal del dueño"
-              className="min-w-0 flex-1 rounded-lg border border-outline-variant bg-surface-container-low px-2 py-1.5 font-data-mono-sm text-on-surface"
-            />
-            <Button size="sm" onClick={() => void copiarEnlace()}>
-              {copiado ? 'Copiado' : 'Copiar'}
-            </Button>
-            <Button size="sm" variant="outline" onClick={() => void revocarEnlace()}>
-              Revocar
-            </Button>
-          </div>
-        </section>
-      )}
-
-      {errorPortal && (
-        <p className="rounded-lg border border-rose-200 bg-rose-50 p-space-sm font-body-sm text-rose-800" role="alert">
-          {errorPortal}
-        </p>
+      {puedeCompartir && panelPortalAbierto && (
+        <PortalCompartidoPanel
+          organizationId={orgId}
+          legalEntityId={legalEntityId}
+          empresaNombre={activeOrganization?.name ?? undefined}
+          onCerrar={() => setPanelPortalAbierto(false)}
+        />
       )}
 
       {error && (
