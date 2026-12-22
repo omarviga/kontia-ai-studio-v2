@@ -13,6 +13,7 @@ const PESTANAS = [
   { to: '/nomina/imss', label: 'IMSS e INFONAVIT' },
   { to: '/nomina/calculadora', label: 'Calculadora' },
   { to: '/nomina/sua', label: 'SUA e IDSE' },
+  { to: '/nomina/isr', label: 'Validación ISR Anexo 8' },
 ];
 
 export function NominaTabs() {

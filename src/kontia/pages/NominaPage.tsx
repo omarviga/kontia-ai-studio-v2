@@ -25,6 +25,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth } from '@/kontia/contexts/AuthContext';
 import { cargarEmpresasYActiva } from '@/kontia/hooks/useActiveEntity';
 import { NominaTabs } from '../components/nomina/NominaTabs';
+import { NominaSuaBatchExport } from '../components/nomina/NominaSuaBatchExport';
+import { NominaRecibosExportPanel } from '../components/nomina/NominaRecibosExportPanel';
 import {
   buscarCobertura,
   conciliarDispersion,
@@ -78,6 +80,8 @@ export function NominaPage() {
   const fileRef = useRef<HTMLInputElement>(null);
 
   const [legalEntityId, setLegalEntityId] = useState<string | null>(null);
+  const [empresaNombre, setEmpresaNombre] = useState<string | null>(null);
+  const [empresaRfc, setEmpresaRfc] = useState<string | null>(null);
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
@@ -125,8 +129,11 @@ export function NominaPage() {
     setCargando(true);
     setError(null);
     try {
-      const { activa: entidad } = await cargarEmpresasYActiva(orgId);
+      const { entities, activa: entidad } = await cargarEmpresasYActiva(orgId);
       setLegalEntityId(entidad);
+      const ent = entities.find((e) => e.id === entidad) ?? null;
+      setEmpresaNombre(ent?.legal_name ?? null);
+      setEmpresaRfc(ent?.rfc ?? null);
       if (!entidad) {
         setMovimientos([]);
         setDispersiones([]);
@@ -527,6 +534,22 @@ export function NominaPage() {
           ))}
         </div>
       </section>
+
+      {/* Exportación directa de recibos de nómina por periodo (PDF y Excel) */}
+      <div className="mt-6">
+        <NominaRecibosExportPanel
+          organizationId={orgId}
+          legalEntityId={legalEntityId}
+          empresaNombre={empresaNombre}
+          empresaRfc={empresaRfc}
+          dispersiones={dispersiones}
+        />
+      </div>
+
+      {/* Exportación Batch SUA y Dispersión */}
+      <div className="mt-6">
+        <NominaSuaBatchExport legalEntityId={legalEntityId} />
+      </div>
 
       {/* Importar */}
       <section className="mt-6 rounded-xl border border-outline-variant p-space-md">

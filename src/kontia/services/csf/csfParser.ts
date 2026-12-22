@@ -72,7 +72,9 @@ export interface CsfVigencia {
 
 export interface CsfExtraida {
   archivo?: string;
-  origen: "pdf_coords" | "pdf_text" | "ocr";
+  origen: "pdf_coords" | "pdf_text" | "ocr" | "ai";
+  resumenIa?: string;
+  modeloIa?: string;
   rfc: string;
   idCif: string;
   razonSocial: string;
