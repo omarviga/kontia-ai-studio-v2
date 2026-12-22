@@ -67,6 +67,7 @@ const CalculadoraNominaPage = lazyNamed(() => import('./pages/CalculadoraNominaP
 const ImssPage = lazyNamed(() => import('./pages/ImssPage'), 'ImssPage');
 const CartaPortePage = lazyNamed(() => import('./pages/CartaPortePage'), 'CartaPortePage');
 const SuaPage = lazyNamed(() => import('./pages/SuaPage'), 'SuaPage');
+const NominaIsrPage = lazyNamed(() => import('./pages/NominaIsrPage'), 'NominaIsrPage');
 const PermisosPage = lazyNamed(() => import('./pages/PermisosPage'), 'PermisosPage');
 const OwnerCrmPanel = lazyNamed(() => import('./components/owner-crm-panel'), 'OwnerCrmPanel');
 const PanelVentasPage = lazyNamed(() => import('./pages/PanelVentasPage'), 'PanelVentasPage');
@@ -249,6 +250,7 @@ export default function App() {
             <Route path="/nomina/chekador" element={<NominaChekadorPage />} />
             <Route path="/nomina/imss" element={<ImssPage />} />
             <Route path="/nomina/sua" element={<SuaPage />} />
+            <Route path="/nomina/isr" element={<NominaIsrPage />} />
             <Route path="/personal" element={<PersonalPage />} />
 
                 {/* Facturación: el flujo real de CFDI vive en la bandeja unificada */}
