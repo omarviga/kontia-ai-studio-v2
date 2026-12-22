@@ -30,9 +30,16 @@ import {
   type TipoCfdiEnrutado,
 } from "../../services/xml/enrutarCfdiXml";
 import { agruparErroresImportacion } from "../../lib/erroresImportacion";
+import { sha256Hex } from "../../services/bandejaInteligente/dfn";
+import {
+  detectarDuplicadosLote,
+  type ItemParaDetectarDuplicado,
+} from "../../services/xml/detectarDuplicadosLote";
 
 type Row = {
   name: string;
+  uuid?: string;
+  xmlHash?: string;
   tipoCfdi?: TipoCfdiEnrutado;
   resolvedDirection?: "issued" | "received";
   prepared?: PreparedInvoice;
@@ -40,6 +47,10 @@ type Row = {
   rawDfnXml?: string;
   error?: string;
   status?: string;
+  duplicado?: boolean;
+  duplicadoOrigen?: "servidor" | "lote";
+  duplicadoPor?: "uuid" | "hash" | "uuid_conflicto";
+  duplicadoMotivo?: string;
   advertencias?: string[];
 };
 
@@ -84,10 +95,13 @@ export function InvoiceImportPanel({
   const [rows, setRows] = useState<Row[]>([]);
   const [busy, setBusy] = useState(false);
   const [soloErrores, setSoloErrores] = useState(false);
+  const [soloDuplicados, setSoloDuplicados] = useState(false);
+  const [duplicadoAdvertencia, setDuplicadoAdvertencia] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const [resultado, setResultado] = useState<{
     importadas: number;
     existentes: number;
+    omitidosDuplicados: number;
     errores: number;
     parciales: number;
     porDestino: { ie: number; rep: number; nomina: number; traslado: number };
@@ -123,6 +137,10 @@ export function InvoiceImportPanel({
     setBusy(true);
     setCancelado(false);
     setFase("preparando");
+    setSoloErrores(false);
+    setSoloDuplicados(false);
+    setDuplicadoAdvertencia(null);
+    setResultado(null);
     abortRef.current = new AbortController();
     const signal = abortRef.current.signal;
     const next: Row[] = [];
@@ -196,11 +214,24 @@ export function InvoiceImportPanel({
                     `El RFC ${dirRep === "issued" ? "emisor" : "receptor"} del REP no corresponde a la empresa seleccionada.`,
                   );
                 }
-                preparados[i] = { name, rep, tipoCfdi: "P", resolvedDirection: dirRep };
-              } else if (tipoCfdi === "N" || tipoCfdi === "T") {
-                const dirXml = direction === "auto" ? detectarDireccionXml(xml, rfc) : direction;
                 preparados[i] = {
                   name,
+                  uuid: rep.uuid.toUpperCase(),
+                  xmlHash: rep.xml_hash,
+                  rep,
+                  tipoCfdi: "P",
+                  resolvedDirection: dirRep,
+                };
+              } else if (tipoCfdi === "N" || tipoCfdi === "T") {
+                const paper = parseInvoicePaperXml(xml);
+                const dirXml =
+                  tipoCfdi === "N" || direction === "auto"
+                    ? detectarDireccionXml(xml, rfc)
+                    : direction;
+                preparados[i] = {
+                  name,
+                  uuid: paper.uuid.toUpperCase(),
+                  xmlHash: sha256Hex(xml),
                   rawDfnXml: xml,
                   tipoCfdi,
                   resolvedDirection: dirXml,
@@ -215,6 +246,8 @@ export function InvoiceImportPanel({
                 const prepared = await prepareInvoiceXml(name, xml, rfc, dirXml);
                 preparados[i] = {
                   name,
+                  uuid: prepared.cfdi.uuid.toUpperCase(),
+                  xmlHash: prepared.cfdi.xml_hash,
                   prepared,
                   tipoCfdi,
                   resolvedDirection: dirXml,
@@ -230,6 +263,41 @@ export function InvoiceImportPanel({
           setProgreso({ hechos: Math.min(k + CONC_PREP, xmls.length), total: xmls.length });
       }
       next.push(...preparados.filter(Boolean));
+
+      // Verificar duplicados contra el servidor (UUID y hash XML) y dentro del mismo lote.
+      if (!signal.aborted && org && entity) {
+        const candidatos: ItemParaDetectarDuplicado[] = [];
+        next.forEach((r, idx) => {
+          if ((r.prepared || r.rep || r.rawDfnXml) && r.tipoCfdi && (r.uuid || r.xmlHash)) {
+            candidatos.push({
+              index: idx,
+              tipoCfdi: r.tipoCfdi,
+              uuid: r.uuid ?? "",
+              xmlHash: r.xmlHash ?? "",
+            });
+          }
+        });
+        if (candidatos.length > 0) {
+          const dupRes = await detectarDuplicadosLote({
+            organizationId: org,
+            legalEntityId: entity,
+            items: candidatos,
+          });
+          for (const [idx, info] of dupRes.porIndice.entries()) {
+            next[idx] = {
+              ...next[idx],
+              duplicado: true,
+              duplicadoOrigen: info.origen,
+              duplicadoPor: info.por,
+              duplicadoMotivo: info.motivo,
+            };
+          }
+          if (dupRes.advertencia && alive.current) {
+            setDuplicadoAdvertencia(dupRes.advertencia);
+          }
+        }
+      }
+
       if (alive.current) setRows(next);
     } finally {
       lock.current = false;
@@ -252,6 +320,7 @@ export function InvoiceImportPanel({
     setResultado(null);
     let importadas = 0;
     let existentes = 0;
+    const omitidosDuplicados = rows.filter((r) => r.duplicado).length;
     let errores = 0;
     let parciales = 0;
     const porDestino = { ie: 0, rep: 0, nomina: 0, traslado: 0 };
@@ -263,6 +332,7 @@ export function InvoiceImportPanel({
         .filter(
           ({ r }) =>
             (r.prepared || r.rep || r.rawDfnXml) &&
+            !r.duplicado &&
             r.status !== "imported" &&
             r.status !== "existing" &&
             r.status !== "repaired",
@@ -407,7 +477,14 @@ export function InvoiceImportPanel({
       await cache.invalidateQueries({ queryKey: ["rep-followup", org] });
       if (importadas > 0) onImported?.();
       if (alive.current) {
-        setResultado({ importadas, existentes, errores, parciales, porDestino });
+        setResultado({
+          importadas,
+          existentes,
+          omitidosDuplicados,
+          errores,
+          parciales,
+          porDestino,
+        });
         const conservar = new Set([...fallidos, ...porCompletar]);
         setRows((old) =>
           fallidos.size || porCompletar.size ? old.filter((_, j) => conservar.has(j)) : [],
@@ -424,15 +501,17 @@ export function InvoiceImportPanel({
     }
   }
 
+  const duplicados = rows.filter((r) => r.duplicado);
   const pending = rows.filter(
     (r) =>
       (r.prepared || r.rep || r.rawDfnXml) &&
+      !r.duplicado &&
       r.status !== "imported" &&
       r.status !== "existing" &&
       r.status !== "repaired",
   );
   const errores = rows.filter((r) => r.error);
-  const listos = rows.filter((r) => r.prepared || r.rep || r.rawDfnXml);
+  const listos = rows.filter((r) => (r.prepared || r.rep || r.rawDfnXml) && !r.duplicado);
   const descargarErrores = () => {
     const csv = [
       "archivo,error",
@@ -557,8 +636,9 @@ export function InvoiceImportPanel({
                   : "✓ Lote guardado"}
               </p>
               <p className="mt-1 text-sm">
-                {resultado.importadas} importadas · {resultado.existentes} ya existentes ·{" "}
-                {resultado.errores} con error · {resultado.parciales} parciales
+                {resultado.importadas} importadas · {resultado.omitidosDuplicados} duplicados
+                omitidos · {resultado.existentes} ya existentes · {resultado.errores} con error ·{" "}
+                {resultado.parciales} parciales
                 {(resultado.porDestino.ie > 0 ||
                   resultado.porDestino.rep > 0 ||
                   resultado.porDestino.nomina > 0 ||
@@ -602,6 +682,7 @@ export function InvoiceImportPanel({
                     setResultado(null);
                     setRows([]);
                     setSoloErrores(false);
+                    setSoloDuplicados(false);
                   }}
                 >
                   Cargar otro lote
@@ -610,21 +691,45 @@ export function InvoiceImportPanel({
             </div>
           )}
 
+          {duplicadoAdvertencia && (
+            <p
+              role="status"
+              className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900"
+            >
+              Aviso al validar duplicados: {duplicadoAdvertencia}
+            </p>
+          )}
+
           {!!rows.length && (
             <>
               <div className="-mx-4 border-b border-outline-variant bg-white px-4 py-2 shadow-sm">
                 <div className="flex flex-wrap items-center gap-3">
                   <span className="text-xs">
-                    <strong>{listos.length}</strong> listos · <strong>{errores.length}</strong> con
-                    error · {rows.length} seleccionados
+                    <strong>{listos.length}</strong> nuevos · <strong>{duplicados.length}</strong>{" "}
+                    duplicados · <strong>{errores.length}</strong> con error · {rows.length}{" "}
+                    seleccionados
                   </span>
                   <label className="flex items-center gap-1 text-xs">
                     <input
                       type="checkbox"
                       checked={soloErrores}
-                      onChange={(e) => setSoloErrores(e.target.checked)}
+                      onChange={(e) => {
+                        setSoloErrores(e.target.checked);
+                        if (e.target.checked) setSoloDuplicados(false);
+                      }}
                     />
                     Solo errores
+                  </label>
+                  <label className="flex items-center gap-1 text-xs">
+                    <input
+                      type="checkbox"
+                      checked={soloDuplicados}
+                      onChange={(e) => {
+                        setSoloDuplicados(e.target.checked);
+                        if (e.target.checked) setSoloErrores(false);
+                      }}
+                    />
+                    Solo duplicados ({duplicados.length})
                   </label>
                   {errores.length > 0 && (
                     <button type="button" className="text-xs underline" onClick={descargarErrores}>
@@ -636,7 +741,13 @@ export function InvoiceImportPanel({
                     disabled={busy || !pending.length || !user}
                     onClick={() => void save()}
                   >
-                    {busy ? "Guardando…" : `Confirmar importación de ${pending.length} archivo(s)`}
+                    {busy
+                      ? "Guardando…"
+                      : pending.length > 0
+                        ? `Confirmar importación de ${pending.length} archivo(s) nuevo(s)`
+                        : duplicados.length > 0
+                          ? `Sin nuevos (${duplicados.length} duplicado(s) omitido(s))`
+                          : "Confirmar importación de 0 archivo(s)"}
                   </button>
                 </div>
               </div>
@@ -679,15 +790,25 @@ export function InvoiceImportPanel({
 
               <div className="max-h-[60vh] overflow-y-auto pr-1">
                 <ul className="space-y-2" aria-live="polite">
-                  {(soloErrores ? errores : rows).map((r, i) => (
-                    <li key={i} className="rounded-lg border p-3">
+                  {(soloErrores ? errores : soloDuplicados ? duplicados : rows).map((r, i) => (
+                    <li
+                      key={i}
+                      className={`rounded-lg border p-3 ${r.duplicado ? "border-amber-300 bg-amber-50/60" : ""}`}
+                    >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <strong>{r.name}</strong>
-                        {etiquetaBadgeRow(r) && (
-                          <span className="rounded-full bg-surface-container px-2 py-0.5 text-[11px] font-medium text-on-surface-variant">
-                            {etiquetaBadgeRow(r)}
-                          </span>
-                        )}
+                        <div className="flex items-center gap-1.5">
+                          {r.duplicado && (
+                            <span className="rounded-full bg-amber-200 px-2 py-0.5 text-[11px] font-semibold text-amber-950">
+                              {r.duplicadoOrigen === "lote" ? "Duplicado (lote)" : "Duplicado"}
+                            </span>
+                          )}
+                          {etiquetaBadgeRow(r) && (
+                            <span className="rounded-full bg-surface-container px-2 py-0.5 text-[11px] font-medium text-on-surface-variant">
+                              {etiquetaBadgeRow(r)}
+                            </span>
+                          )}
+                        </div>
                       </div>
                       {r.prepared && (
                         <p>
@@ -707,8 +828,15 @@ export function InvoiceImportPanel({
                       {r.rawDfnXml && (
                         <p>
                           Comprobante tipo{" "}
-                          {r.tipoCfdi === "N" ? "N (Nómina)" : "T (Traslado / Carta Porte)"} · listo
-                          para proyectar en DFN.
+                          {r.tipoCfdi === "N" ? "N (Nómina)" : "T (Traslado / Carta Porte)"} ·{" "}
+                          {r.duplicado
+                            ? "se omitirá al confirmar."
+                            : "listo para proyectar en DFN."}
+                        </p>
+                      )}
+                      {r.duplicado && r.duplicadoMotivo && (
+                        <p role="status" className="text-xs font-medium text-amber-900">
+                          {r.duplicadoMotivo} Se omitirá para no duplicar.
                         </p>
                       )}
                       {r.error && (

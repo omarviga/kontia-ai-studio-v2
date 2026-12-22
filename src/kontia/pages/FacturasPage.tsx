@@ -9,7 +9,10 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useAuth } from "@/kontia/contexts/AuthContext";
-import { cargarCfdisUnificados } from "@/kontia/services/contabilidad/capaDatosCfdi";
+import {
+  cargarCfdisUnificados,
+  type ConteosDireccionCfdi,
+} from "@/kontia/services/contabilidad/capaDatosCfdi";
 import type { CfdiUnificado } from "@/kontia/services/contabilidad/adaptadorCfdi";
 import { Page, PageHeader } from "@/kontia/components/ui/page";
 import { Panel, PanelHeader } from "@/kontia/components/ui/panel";
@@ -66,6 +69,8 @@ const dinero = (n: number, moneda: string) =>
 export default function FacturasPage() {
   const { user, activeOrganization, activeLegalEntity } = useAuth();
   const [cfdis, setCfdis] = useState<CfdiUnificado[]>([]);
+  const [totalServidor, setTotalServidor] = useState<number | null>(null);
+  const [conteosServidor, setConteosServidor] = useState<ConteosDireccionCfdi | null>(null);
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState("");
   // Encargo 2026-12-10: las redirecciones de /reportes/cfdi-emitidos y cfdi-recibidos
@@ -99,15 +104,30 @@ export default function FacturasPage() {
   const [confirmandoMasivoKey, setConfirmandoMasivoKey] = useState<string | null>(null);
   const [mensajeMasivo, setMensajeMasivo] = useState("");
 
+  const rangoFechasInvalido = Boolean(fechaDesde && fechaHasta && fechaDesde > fechaHasta);
+
   const recargar = useCallback(async () => {
     const org = activeOrganization?.id;
     const ent = activeLegalEntity?.id;
     if (!org || !ent) return [] as CfdiUnificado[];
+    if (fechaDesde && fechaHasta && fechaDesde > fechaHasta) {
+      setError("La fecha inicial no puede ser mayor que la fecha final.");
+      return [] as CfdiUnificado[];
+    }
     setCargando(true);
     setError("");
     try {
-      const r = await cargarCfdisUnificados({ organizationId: org, legalEntityId: ent });
+      const r = await cargarCfdisUnificados({
+        organizationId: org,
+        legalEntityId: ent,
+        rfc: radio || undefined,
+        desde: fechaDesde || undefined,
+        hasta: fechaHasta || undefined,
+        cargarTodo: true,
+      });
       setCfdis(r.items);
+      setTotalServidor(typeof r.total === "number" ? r.total : r.items.length);
+      setConteosServidor(r.conteos ?? null);
       return r.items;
     } catch (e) {
       setError(e instanceof Error ? e.message : "No se pudieron cargar los comprobantes");
@@ -115,7 +135,7 @@ export default function FacturasPage() {
     } finally {
       setCargando(false);
     }
-  }, [activeOrganization?.id, activeLegalEntity?.id]);
+  }, [activeOrganization?.id, activeLegalEntity?.id, radio, fechaDesde, fechaHasta]);
 
   useEffect(() => {
     void recargar();
@@ -187,15 +207,15 @@ export default function FacturasPage() {
   const esRecibida = (c: CfdiUnificado) =>
     c.receptor.rfc.toUpperCase() === radio.toUpperCase() &&
     c.emisor.rfc.toUpperCase() !== radio.toUpperCase();
-  const cuenta = useMemo(
-    () => ({
+  const cuenta = useMemo(() => {
+    if (conteosServidor) return conteosServidor;
+    return {
       todas: cfdis.length,
       emitidas: cfdis.filter(esEmitida).length,
       // No se asume "recibida" para lo indeterminado: solo cuenta el receptor real.
       recibidas: cfdis.filter(esRecibida).length,
-    }),
-    [cfdis, radio],
-  );
+    };
+  }, [conteosServidor, cfdis, radio]);
 
   const monedas = useMemo(() => [...new Set(cfdis.map((c) => c.moneda))].sort(), [cfdis]);
 
@@ -249,13 +269,21 @@ export default function FacturasPage() {
   ]);
 
   const periodo = useMemo(() => {
+    if (fechaDesde && fechaHasta) {
+      const mesDesde = fechaDesde.slice(0, 7);
+      const mesHasta = fechaHasta.slice(0, 7);
+      if (mesDesde === mesHasta) return mesDesde;
+      return `${fechaDesde} a ${fechaHasta}`;
+    }
+    if (fechaDesde) return `desde ${fechaDesde}`;
+    if (fechaHasta) return `hasta ${fechaHasta}`;
     const fechas = cfdis
       .map((c) => c.fecha)
       .filter(Boolean)
       .sort() as string[];
     if (fechas.length === 0) return "";
     return fechas[fechas.length - 1].slice(0, 7);
-  }, [cfdis]);
+  }, [fechaDesde, fechaHasta, cfdis]);
 
   const TAB = [
     { value: "all" as Direccion, label: "Todas", count: cuenta.todas },
@@ -465,9 +493,10 @@ export default function FacturasPage() {
           Cargando comprobantes…
         </p>
       )}
-      {!cargando && !error && (
+      {!cargando && !error && !rangoFechasInvalido && (
         <p className="font-body-sm text-on-surface-variant" role="status">
-          {filtradas.length} de {cfdis.length} comprobantes{periodo ? ` · ${periodo}` : ""}
+          {filtradas.length} de {totalServidor ?? cfdis.length} comprobantes
+          {periodo ? ` · ${periodo}` : ""}
         </p>
       )}
 
