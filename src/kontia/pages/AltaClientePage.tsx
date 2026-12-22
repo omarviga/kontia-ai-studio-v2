@@ -1,12 +1,25 @@
 // @ts-nocheck -- migrated KONTIA code, typed under its original looser tsconfig
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { ArrowLeft, ArrowRight, BadgeCheck, FileText, Info, Save, ShieldCheck } from "lucide-react";
+import {
+  ArrowLeft,
+  ArrowRight,
+  BadgeCheck,
+  FileText,
+  Info,
+  Save,
+  ShieldCheck,
+  Sparkles,
+} from "lucide-react";
 import { useAuth } from "@/kontia/contexts/AuthContext";
 import { getSupabase } from "@/kontia/lib/supabase";
 import { escribirEmpresaActiva } from "@/kontia/hooks/useActiveEntity";
 import { validarRfc } from "@/kontia/services/anexo24Service";
 import { extraerCsfDeArchivo, type CsfExtraida } from "@/kontia/services/csf/csfParser";
+import {
+  analizarCsfConIaArchivo,
+  analizarCsfConIaTexto,
+} from "@/kontia/services/csf/csfAiService";
 import {
   sincronizarObligacionesDesdeCsf,
   sincronizarRegimenesYActividadesDesdeCsf,
@@ -121,6 +134,8 @@ export default function AltaClientePage() {
   const [csfCargada, setCsfCargada] = useState<CsfExtraida | null>(null);
   const [leyendoCsf, setLeyendoCsf] = useState(false);
   const [sincronizarCsf, setSincronizarCsf] = useState(true);
+  const [mostrarTextoCsf, setMostrarTextoCsf] = useState(false);
+  const [textoCsf, setTextoCsf] = useState("");
   const clave = org ? "kontia:alta-cliente:" + org : "";
 
   useEffect(() => {
@@ -189,37 +204,83 @@ export default function AltaClientePage() {
     }
   };
 
+  const aplicarCsfAFormulario = (csf: CsfExtraida, origenEtiqueta: string) => {
+    setCsfCargada(csf);
+    const regCod = csf.regimenes.find((r) => r.codigoSat)?.codigoSat;
+    const tieneNomina = csf.obligaciones.some(
+      (o) => o.activa && /sueldos y salarios/i.test(o.descripcion),
+    );
+    setCliente((prev) => ({
+      ...prev,
+      rfc: csf.rfc || prev.rfc,
+      legalName: csf.razonSocial || prev.legalName,
+      commercialName: csf.nombreComercial || prev.commercialName,
+      regime: regCod && REGIMENES.some(([id]) => id === regCod) ? regCod : prev.regime,
+      operationsStart: csf.fechaInicioOperaciones || prev.operationsStart,
+      postalCode: csf.domicilio.codigoPostal || prev.postalCode,
+      street: csf.domicilio.calleYNumero || prev.street,
+      colony: csf.domicilio.colonia || prev.colony,
+      municipality: csf.domicilio.municipio || prev.municipality,
+      state: csf.domicilio.entidadFederativa || prev.state,
+      economicActivity: csf.actividades[0]?.descripcion || prev.economicActivity,
+      payroll: tieneNomina || prev.payroll,
+    }));
+    setAviso(
+      `CSF analizada (${origenEtiqueta} · ${csf.rfc || "RFC pendiente"}): ${csf.regimenes.length} régimen(es), ${csf.actividades.length} actividad(es) y ${csf.obligaciones.filter((o) => o.activa).length} obligación(es) activas.`,
+    );
+  };
+
   const cargarCsf = async (file: File) => {
     setLeyendoCsf(true);
     setError(null);
     setAviso(null);
     try {
       const csf = await extraerCsfDeArchivo(file);
-      setCsfCargada(csf);
-      const regCod = csf.regimenes.find((r) => r.codigoSat)?.codigoSat;
-      const tieneNomina = csf.obligaciones.some(
-        (o) => o.activa && /sueldos y salarios/i.test(o.descripcion),
-      );
-      setCliente((prev) => ({
-        ...prev,
-        rfc: csf.rfc || prev.rfc,
-        legalName: csf.razonSocial || prev.legalName,
-        commercialName: csf.nombreComercial || prev.commercialName,
-        regime: regCod && REGIMENES.some(([id]) => id === regCod) ? regCod : prev.regime,
-        operationsStart: csf.fechaInicioOperaciones || prev.operationsStart,
-        postalCode: csf.domicilio.codigoPostal || prev.postalCode,
-        street: csf.domicilio.calleYNumero || prev.street,
-        colony: csf.domicilio.colonia || prev.colony,
-        municipality: csf.domicilio.municipio || prev.municipality,
-        state: csf.domicilio.entidadFederativa || prev.state,
-        economicActivity: csf.actividades[0]?.descripcion || prev.economicActivity,
-        payroll: tieneNomina || prev.payroll,
-      }));
-      setAviso(
-        `CSF cargada (${csf.rfc || "RFC pendiente"}): ${csf.regimenes.length} régimen(es), ${csf.actividades.length} actividad(es) y ${csf.obligaciones.filter((o) => o.activa).length} obligación(es) detectadas.`,
-      );
+      aplicarCsfAFormulario(csf, "local");
     } catch (e) {
       setError(`No se pudo leer la CSF: ${(e as Error).message}`);
+    } finally {
+      setLeyendoCsf(false);
+    }
+  };
+
+  const cargarCsfConIa = async (file: File) => {
+    setLeyendoCsf(true);
+    setError(null);
+    setAviso(null);
+    try {
+      const csf = await analizarCsfConIaArchivo(file, {
+        targetRoleHint: "empresa",
+        organizationId: org,
+      });
+      aplicarCsfAFormulario(csf, "IA · Gemini");
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setLeyendoCsf(false);
+    }
+  };
+
+  const analizarTextoCsf = async () => {
+    const contenido = textoCsf.trim();
+    if (!contenido) return;
+    setLeyendoCsf(true);
+    setError(null);
+    setAviso(null);
+    const pareceXml = /^<\?xml|^<[a-zA-Z0-9_:-]+[\s>]/i.test(contenido);
+    try {
+      const csf = await analizarCsfConIaTexto({
+        xmlText: pareceXml ? contenido : undefined,
+        rawText: pareceXml ? undefined : contenido,
+        fileName: pareceXml ? "texto-xml.xml" : "texto-ocr.txt",
+        targetRoleHint: "empresa",
+        organizationId: org,
+      });
+      aplicarCsfAFormulario(csf, "IA · Gemini");
+      setTextoCsf("");
+      setMostrarTextoCsf(false);
+    } catch (e) {
+      setError((e as Error).message);
     } finally {
       setLeyendoCsf(false);
     }
@@ -465,52 +526,109 @@ export default function AltaClientePage() {
           <div className="space-y-space-sm p-space-md">
             {paso === 1 && (
               <>
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed border-primary/40 bg-primary/5 p-space-sm">
-                  <div className="flex items-start gap-2">
-                    <FileText size={18} className="mt-0.5 shrink-0 text-primary" />
-                    <div className="text-xs">
-                      <p className="font-semibold text-on-surface">
-                        Precargar desde Constancia de Situación Fiscal (PDF)
-                      </p>
-                      <p className="text-on-surface-variant">
-                        {csfCargada
-                          ? `Cargada: ${csfCargada.rfc} · idCIF ${csfCargada.idCif || "—"} · ${csfCargada.obligaciones.filter((o) => o.activa).length} obligación(es) activas`
-                          : "Extrae RFC, razón social, régimen SAT, domicilio, actividad económica y obligaciones automáticamente."}
-                      </p>
+                <div className="space-y-2 rounded-lg border border-dashed border-primary/40 bg-primary/5 p-space-sm">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-start gap-2">
+                      <FileText size={18} className="mt-0.5 shrink-0 text-primary" />
+                      <div className="text-xs">
+                        <p className="font-semibold text-on-surface">
+                          Precargar desde Constancia de Situación Fiscal (PDF / Imagen / XML / OCR)
+                        </p>
+                        <p className="text-on-surface-variant">
+                          {csfCargada
+                            ? `Cargada (${csfCargada.origen === "ai" ? "IA · Gemini" : "local"}): ${csfCargada.rfc} · idCIF ${csfCargada.idCif || "—"} · ${csfCargada.obligaciones.filter((o) => o.activa).length} obligación(es) activas`
+                            : "Extrae RFC, razón social, régimen SAT, domicilio, actividad económica y obligaciones automáticamente."}
+                        </p>
+                        {csfCargada?.resumenIa && (
+                          <p className="mt-0.5 text-primary">{csfCargada.resumenIa}</p>
+                        )}
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {csfCargada && (
+                        <label className="flex items-center gap-1.5 text-xs">
+                          <input
+                            type="checkbox"
+                            checked={sincronizarCsf}
+                            onChange={(e) => setSincronizarCsf(e.target.checked)}
+                          />
+                          Sincronizar obligaciones al crear
+                        </label>
+                      )}
+                      <label
+                        className={`inline-flex cursor-pointer items-center gap-1 rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-white ${leyendoCsf ? "opacity-60 pointer-events-none" : ""}`}
+                      >
+                        <Sparkles size={13} />
+                        {leyendoCsf ? "Analizando…" : "Analizar con IA"}
+                        <input
+                          type="file"
+                          accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/*"
+                          disabled={leyendoCsf}
+                          className="hidden"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            if (f) void cargarCsfConIa(f);
+                            e.currentTarget.value = "";
+                          }}
+                        />
+                      </label>
+                      <label
+                        className={`inline-flex cursor-pointer items-center rounded-lg border border-outline-variant bg-surface-container-lowest px-3 py-1.5 text-xs font-semibold text-on-surface ${leyendoCsf ? "opacity-60 pointer-events-none" : ""}`}
+                      >
+                        {csfCargada ? "Reemplazar (.pdf local)" : "Cargar CSF (.pdf)"}
+                        <input
+                          type="file"
+                          accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/*"
+                          disabled={leyendoCsf}
+                          className="hidden"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            if (f) void cargarCsf(f);
+                            e.currentTarget.value = "";
+                          }}
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        className="text-xs font-semibold text-primary hover:underline"
+                        onClick={() => setMostrarTextoCsf((v) => !v)}
+                      >
+                        {mostrarTextoCsf ? "Ocultar texto" : "Pegar XML / OCR"}
+                      </button>
                     </div>
                   </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    {csfCargada && (
-                      <label className="flex items-center gap-1.5 text-xs">
-                        <input
-                          type="checkbox"
-                          checked={sincronizarCsf}
-                          onChange={(e) => setSincronizarCsf(e.target.checked)}
-                        />
-                        Sincronizar obligaciones al crear
-                      </label>
-                    )}
-                    <label
-                      className={`inline-flex cursor-pointer items-center rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-white ${leyendoCsf ? "opacity-60 pointer-events-none" : ""}`}
-                    >
-                      {leyendoCsf
-                        ? "Leyendo CSF…"
-                        : csfCargada
-                          ? "Reemplazar CSF"
-                          : "Cargar CSF (.pdf)"}
-                      <input
-                        type="file"
-                        accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/*"
+                  {mostrarTextoCsf && (
+                    <div className="space-y-2 border-t border-primary/20 pt-2">
+                      <textarea
+                        rows={4}
+                        value={textoCsf}
                         disabled={leyendoCsf}
-                        className="hidden"
-                        onChange={(e) => {
-                          const f = e.target.files?.[0];
-                          if (f) void cargarCsf(f);
-                          e.currentTarget.value = "";
-                        }}
+                        onChange={(e) => setTextoCsf(e.target.value)}
+                        placeholder="Pega aquí texto extraído de la CSF, OCR o fragmento XML CFDI para autocompletar con IA…"
+                        className="w-full rounded-lg border border-outline-variant bg-surface-container-lowest p-2 font-mono text-xs text-on-surface focus:outline-none focus:ring-1 focus:ring-primary"
                       />
-                    </label>
-                  </div>
+                      <div className="flex justify-end gap-2">
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={leyendoCsf}
+                          onClick={() => {
+                            setTextoCsf("");
+                            setMostrarTextoCsf(false);
+                          }}
+                        >
+                          Cancelar
+                        </Button>
+                        <Button
+                          size="sm"
+                          disabled={leyendoCsf || !textoCsf.trim()}
+                          onClick={() => void analizarTextoCsf()}
+                        >
+                          <Sparkles size={13} /> Analizar texto con IA
+                        </Button>
+                      </div>
+                    </div>
+                  )}
                 </div>
                 <label className="block font-label-xs text-on-surface-variant">
                   RFC *
