@@ -41,6 +41,29 @@ import {
 
 export type OrigenReciboNomina = 'cfdi_dfn' | 'dispersion';
 
+export type FuenteIsrNomina = 'deduccion_002' | 'respaldo_taxes_withheld' | 'ninguno';
+
+export type FuenteGravadoNomina =
+  | 'cfdi_total_gravado'
+  | 'suma_percepciones'
+  | 'fallback_percepciones'
+  | 'cero';
+
+export interface DetalleDeduccionNomina {
+  /** Clave c_TipoDeduccion del SAT (p. ej. 001 IMSS, 002 ISR, 009/010 INFONAVIT). */
+  code: string;
+  description: string;
+  amount: number;
+  category: 'ISR' | 'IMSS' | 'INFONAVIT' | 'OTRO';
+}
+
+export interface DetalleOtroPagoNomina {
+  /** Clave c_TipoOtroPago del SAT (p. ej. 002 Subsidio para el empleo). */
+  code: string;
+  description: string;
+  amount: number;
+}
+
 export interface ReciboNominaExportable {
   id: string;
   uuid: string;
@@ -65,6 +88,22 @@ export interface ReciboNominaExportable {
   neto: number;
   estatusSat: string;
   origen: OrigenReciboNomina;
+  /** Suma de deducciones distintas de ISR, IMSS e INFONAVIT. */
+  otrasDeducciones?: number | undefined;
+  /** Subsidio para el empleo efectivamente entregado (OtroPago clave 002). */
+  subsidioEmpleo?: number | undefined;
+  /** Suma real de todas las partidas del nodo Deducciones del CFDI tipo N. */
+  sumaDeduccionesDetalle?: number | undefined;
+  /** Origen del monto de ISR retenido utilizado para conciliación. */
+  fuenteIsr?: FuenteIsrNomina | undefined;
+  /** Origen de la base gravada utilizada para cálculo contra Anexo 8 RMF. */
+  fuenteGravado?: FuenteGravadoNomina | undefined;
+  /** Clave SAT original de PeriodicidadPago (p. ej. 02, 03, 04, 05). */
+  periodicidadClave?: string | undefined;
+  /** Partidas individuales de deducciones del complemento Nómina 1.2. */
+  deduccionesDetalle?: DetalleDeduccionNomina[] | undefined;
+  /** Partidas individuales de otros pagos del complemento Nómina 1.2. */
+  otrosPagosDetalle?: DetalleOtroPagoNomina[] | undefined;
 }
 
 export interface TotalesPeriodoNomina {
@@ -145,6 +184,40 @@ const PERIODICIDADES_SAT: Record<string, string> = {
   '10': 'Decenal',
   '99': 'Otra periodicidad',
 };
+
+const TIPOS_DEDUCCION_SAT: Record<string, string> = {
+  '001': 'Seguridad social (IMSS)',
+  '002': 'ISR',
+  '003': 'Aportaciones a retiro, cesantía y vejez',
+  '004': 'Otros',
+  '005': 'Aportaciones a Fondo de vivienda',
+  '006': 'Descuento por incapacidad',
+  '007': 'Pensión alimenticia',
+  '008': 'Renta',
+  '009': 'Préstamos INFONAVIT',
+  '010': 'Pago por crédito de vivienda',
+  '011': 'Pago de abonos INFONACOT',
+  '012': 'Anticipo de salarios',
+  '013': 'Pagos hechos con exceso al trabajador',
+  '014': 'Errores',
+  '015': 'Pérdidas',
+  '016': 'Averías',
+  '017': 'Adquisición de artículos de la empresa',
+  '018': 'Cuotas cajas de ahorro / cooperativas',
+  '019': 'Cuotas sindicales',
+  '020': 'Ausencia (Ausentismo)',
+  '021': 'Cuotas obrero patronales',
+  '022': 'Impuestos Locales',
+  '023': 'Aportaciones voluntarias',
+  '071': 'Ajuste en Subsidio para el empleo',
+  '107': 'Ajuste al Subsidio Causado',
+};
+
+export function etiquetaTipoDeduccionSat(codigo?: string | null): string {
+  const limpio = String(codigo ?? '').trim();
+  if (!limpio) return 'Sin clave';
+  return TIPOS_DEDUCCION_SAT[limpio] ?? `Deducción ${limpio}`;
+}
 
 const COLOR_PDF = {
   azul: '#173b52',
@@ -243,28 +316,79 @@ export function mapearDfnAReciboExportable(row: Record<string, unknown>): Recibo
   const satRow = Array.isArray(satRel) ? satRel[0] : satRel;
 
   const deductions = Array.isArray(nominaRaw?.deductions) ? nominaRaw.deductions : [];
+  const deduccionesDetalle: DetalleDeduccionNomina[] = [];
   let isrRetenido = 0;
   let imssObrero = 0;
   let infonavit = 0;
+  let otrasDeducciones = 0;
+  let sumaDeduccionesDetalle = 0;
+  let tieneDeduccionIsr = false;
 
   for (const d of deductions) {
     const code = String(d?.code ?? '').trim();
-    const desc = String(d?.description ?? '').toLowerCase();
+    const rawDesc = String(d?.description ?? '').trim();
+    const desc = rawDesc.toLowerCase();
     const amount = Number(d?.amount ?? 0);
     if (!Number.isFinite(amount) || amount <= 0) continue;
-    if (code === '002' || desc.includes('isr')) {
+
+    let category: DetalleDeduccionNomina['category'] = 'OTRO';
+    if (code === '002' || (code !== '071' && code !== '107' && desc.includes('isr'))) {
+      category = 'ISR';
       isrRetenido += amount;
+      tieneDeduccionIsr = true;
     } else if (code === '001' || desc.includes('imss') || desc.includes('seguridad social')) {
+      category = 'IMSS';
       imssObrero += amount;
-    } else if (code === '005' || code === '009' || desc.includes('infonavit') || desc.includes('vivienda')) {
+    } else if (
+      code === '005' ||
+      code === '009' ||
+      code === '010' ||
+      desc.includes('infonavit') ||
+      desc.includes('vivienda')
+    ) {
+      category = 'INFONAVIT';
       infonavit += amount;
+    } else {
+      otrasDeducciones += amount;
     }
+
+    sumaDeduccionesDetalle += amount;
+    deduccionesDetalle.push({
+      code: code || '004',
+      description: rawDesc || etiquetaTipoDeduccionSat(code),
+      amount: r2(amount),
+      category,
+    });
   }
+
+  let fuenteIsr: FuenteIsrNomina = tieneDeduccionIsr ? 'deduccion_002' : 'ninguno';
 
   // Si el complemento no trae desglose de deducciones, usamos taxes_withheld como respaldo de ISR.
   if (deductions.length === 0) {
     const withheld = Number(row['taxes_withheld'] ?? 0);
-    if (Number.isFinite(withheld) && withheld > 0) isrRetenido = withheld;
+    if (Number.isFinite(withheld) && withheld > 0) {
+      isrRetenido = withheld;
+      fuenteIsr = 'respaldo_taxes_withheld';
+    }
+  }
+
+  const otherPayments = Array.isArray(nominaRaw?.otherPayments) ? nominaRaw.otherPayments : [];
+  const otrosPagosDetalle: DetalleOtroPagoNomina[] = [];
+  let subsidioEmpleo = 0;
+  for (const o of otherPayments) {
+    const code = String(o?.code ?? '').trim();
+    const rawDesc = String(o?.description ?? '').trim();
+    const desc = rawDesc.toLowerCase();
+    const amount = Number(o?.amount ?? 0);
+    if (!Number.isFinite(amount) || amount <= 0) continue;
+    if (code === '002' || desc.includes('subsidio')) {
+      subsidioEmpleo += amount;
+    }
+    otrosPagosDetalle.push({
+      code: code || '999',
+      description: rawDesc || `Otro pago ${code || '999'}`,
+      amount: r2(amount),
+    });
   }
 
   const fechaPago =
@@ -278,27 +402,63 @@ export function mapearDfnAReciboExportable(row: Record<string, unknown>): Recibo
       ? `${nominaRaw.accounting.fiscalYear}-${String(nominaRaw.accounting.month).padStart(2, '0')}`
       : periodoDesdeFecha(fechaPago);
 
+  const earnings = Array.isArray(nominaRaw?.earnings) ? nominaRaw.earnings : [];
+  const sumPercepcionesGravadas = earnings.reduce(
+    (acc, e) => acc + (Number.isFinite(Number(e?.taxableAmount)) ? Number(e?.taxableAmount) : 0),
+    0,
+  );
+  const sumPercepcionesExentas = earnings.reduce(
+    (acc, e) => acc + (Number.isFinite(Number(e?.exemptAmount)) ? Number(e?.exemptAmount) : 0),
+    0,
+  );
+
   const percepciones = r2(
     Number(nominaRaw?.totals?.totalEarnings ?? row['subtotal'] ?? 0),
   );
-  const gravado = r2(Number(nominaRaw?.totals?.taxableAmount ?? 0));
-  const exento = r2(Number(nominaRaw?.totals?.exemptAmount ?? 0));
+  const gravadoTotalRaw = Number(nominaRaw?.totals?.taxableAmount ?? 0);
+  const exentoTotalRaw = Number(nominaRaw?.totals?.exemptAmount ?? 0);
+
+  let gravado = r2(gravadoTotalRaw);
+  let exento = r2(exentoTotalRaw);
+  let fuenteGravado: FuenteGravadoNomina = 'cero';
+
+  if (gravado > 0) {
+    fuenteGravado = 'cfdi_total_gravado';
+  } else if (sumPercepcionesGravadas > 0) {
+    gravado = r2(sumPercepcionesGravadas);
+    fuenteGravado = 'suma_percepciones';
+  } else if (percepciones > 0 && exento === 0 && sumPercepcionesExentas === 0) {
+    fuenteGravado = 'fallback_percepciones';
+  }
+
+  if (exento === 0 && sumPercepcionesExentas > 0) {
+    exento = r2(sumPercepcionesExentas);
+  }
+
   const deducciones = r2(
     Number(nominaRaw?.totals?.totalDeductions ?? row['discount'] ?? row['taxes_withheld'] ?? 0),
   );
-  const otrosPagos = r2(Number(nominaRaw?.totals?.totalOtherPayments ?? 0));
+  const otrosPagos = r2(
+    Number(
+      nominaRaw?.totals?.totalOtherPayments ??
+        otrosPagosDetalle.reduce((acc, o) => acc + o.amount, 0),
+    ),
+  );
   const neto = r2(Number(nominaRaw?.totals?.netAmount ?? row['total'] ?? 0));
 
   const estatusSat = satRow?.cancelled
     ? 'CANCELADO'
     : String(satRow?.sat_status ?? nominaRaw?.document?.estatusSAT ?? 'VIGENTE').toUpperCase();
 
+  const periodicidadClave = String(nominaRaw?.accounting?.periodicity ?? '').trim();
+
   return {
     id: String(row['id'] ?? row['uuid_cfdi'] ?? ''),
     uuid: String(row['uuid_cfdi'] ?? nominaRaw?.document?.documentId ?? '').toUpperCase(),
     periodo,
     fechaPago,
-    periodicidad: etiquetaPeriodicidad(nominaRaw?.accounting?.periodicity),
+    periodicidad: etiquetaPeriodicidad(periodicidadClave),
+    periodicidadClave,
     numEmpleado: String(nominaRaw?.employee?.employeeNumber ?? ''),
     nombre: String(
       nominaRaw?.document?.nombreReceptor || receiverParty?.business_name || 'Sin nombre',
@@ -317,10 +477,17 @@ export function mapearDfnAReciboExportable(row: Record<string, unknown>): Recibo
     isrRetenido: r2(isrRetenido),
     imssObrero: r2(imssObrero),
     infonavit: r2(infonavit),
+    otrasDeducciones: r2(otrasDeducciones),
+    subsidioEmpleo: r2(subsidioEmpleo),
+    sumaDeduccionesDetalle: r2(sumaDeduccionesDetalle),
     otrosPagos,
     neto,
     estatusSat,
     origen: 'cfdi_dfn',
+    fuenteIsr,
+    fuenteGravado,
+    deduccionesDetalle,
+    otrosPagosDetalle,
   };
 }
 

@@ -52,6 +52,34 @@ const TARIFAS_RMF: Record<PeriodicidadNomina, Array<[number, number]>> = {
   ],
 };
 
+export type CodigoAlertaIsr =
+  | 'cancelado'
+  | 'periodicidad_aproximada'
+  | 'base_inferida'
+  | 'isr_respaldo'
+  | 'descuadre_deducciones'
+  | 'subsidio_aplicado'
+  | 'sin_deduccion_isr';
+
+export interface AlertaValidacionIsr {
+  codigo: CodigoAlertaIsr;
+  severidad: 'info' | 'warning' | 'error';
+  mensaje: string;
+}
+
+export interface DeduccionAsociadaValidacion {
+  code: string;
+  description: string;
+  amount: number;
+  category: 'ISR' | 'IMSS' | 'INFONAVIT' | 'OTRO';
+}
+
+export interface OtroPagoAsociadoValidacion {
+  code: string;
+  description: string;
+  amount: number;
+}
+
 export interface ReciboParaValidacionIsr {
   id: string;
   uuid?: string;
@@ -62,6 +90,21 @@ export interface ReciboParaValidacionIsr {
   periodicidad: PeriodicidadNomina;
   isrDeclarado: number;
   fechaPago?: string;
+  periodicidadOriginal?: string | undefined;
+  periodicidadExacta?: boolean | undefined;
+  estatusSat?: string | undefined;
+  exento?: number | undefined;
+  imssObrero?: number | undefined;
+  infonavit?: number | undefined;
+  otrasDeducciones?: number | undefined;
+  totalDeduccionesCfdi?: number | undefined;
+  sumaDeduccionesDetalle?: number | undefined;
+  subsidioEmpleo?: number | undefined;
+  fuenteIsr?: 'deduccion_002' | 'respaldo_taxes_withheld' | 'ninguno' | undefined;
+  fuenteGravado?: 'cfdi_total_gravado' | 'suma_percepciones' | 'fallback_percepciones' | 'cero' | undefined;
+  deduccionesDetalle?: DeduccionAsociadaValidacion[] | undefined;
+  otrosPagosDetalle?: OtroPagoAsociadoValidacion[] | undefined;
+  esManual?: boolean | undefined;
 }
 
 export interface ResultadoValidacionIsrItem {
@@ -70,11 +113,31 @@ export interface ResultadoValidacionIsrItem {
   numEmpleado?: string | undefined;
   nombre: string;
   rfc?: string | undefined;
+  fechaPago?: string | undefined;
   baseGravada: number;
+  exento: number;
   periodicidad: PeriodicidadNomina;
+  periodicidadOriginal?: string | undefined;
+  periodicidadExacta: boolean;
+  estatusSat: string;
+  cancelado: boolean;
   isrDeclarado: number;
   isrEsperado: number;
   diferencia: number; // declarado - esperado (+ excess, - deficit)
+  subsidioEmpleo: number;
+  isrNetoTrasSubsidio: number;
+  imssObrero: number;
+  infonavit: number;
+  otrasDeducciones: number;
+  totalDeduccionesCfdi: number;
+  sumaDeduccionesDetalle: number;
+  diferenciaDeducciones: number;
+  fuenteIsr: 'deduccion_002' | 'respaldo_taxes_withheld' | 'ninguno';
+  fuenteGravado: 'cfdi_total_gravado' | 'suma_percepciones' | 'fallback_percepciones' | 'cero';
+  deduccionesDetalle: DeduccionAsociadaValidacion[];
+  otrosPagosDetalle: OtroPagoAsociadoValidacion[];
+  alertas: AlertaValidacionIsr[];
+  esManual: boolean;
   estado: 'correcto' | 'faltante' | 'exceso';
   tasaAplicada: number;
   limiteInferior: number;
@@ -86,9 +149,17 @@ export interface ReporteValidacionIsr {
   totalEvaluados: number;
   totalCorrectos: number;
   totalConDiferencia: number;
+  totalConAlertas: number;
+  totalCancelados: number;
+  totalDescuadresDeducciones: number;
   sumaIsrDeclarado: number;
   sumaIsrEsperado: number;
   diferenciaNeta: number;
+  sumaSubsidioEmpleo: number;
+  sumaImssObrero: number;
+  sumaInfonavit: number;
+  sumaOtrasDeducciones: number;
+  sumaDeduccionesCfdi: number;
   detalles: ResultadoValidacionIsrItem[];
 }
 
@@ -326,20 +397,52 @@ export function validarRetencionesIsrNomina(recibos: ReciboParaValidacionIsr[]):
   const detalles: ResultadoValidacionIsrItem[] = [];
   let totalCorrectos = 0;
   let totalConDiferencia = 0;
+  let totalConAlertas = 0;
+  let totalCancelados = 0;
+  let totalDescuadresDeducciones = 0;
   let sumaIsrDeclarado = 0;
   let sumaIsrEsperado = 0;
+  let sumaSubsidioEmpleo = 0;
+  let sumaImssObrero = 0;
+  let sumaInfonavit = 0;
+  let sumaOtrasDeducciones = 0;
+  let sumaDeduccionesCfdi = 0;
 
   for (const r of recibos) {
     const base = redondear2(r.baseGravada);
+    const exento = redondear2(r.exento ?? 0);
     const declarado = redondear2(r.isrDeclarado);
+    const subsidio = redondear2(r.subsidioEmpleo ?? 0);
+    const imssObrero = redondear2(r.imssObrero ?? 0);
+    const infonavit = redondear2(r.infonavit ?? 0);
+    const otrasDeducciones = redondear2(r.otrasDeducciones ?? 0);
+    const deduccionesDetalle = r.deduccionesDetalle ?? [];
+    const otrosPagosDetalle = r.otrosPagosDetalle ?? [];
+    const sumaDetalle =
+      r.sumaDeduccionesDetalle !== undefined
+        ? redondear2(r.sumaDeduccionesDetalle)
+        : redondear2(deduccionesDetalle.reduce((acc, d) => acc + d.amount, 0));
+    const totalDedCfdi =
+      r.totalDeduccionesCfdi !== undefined
+        ? redondear2(r.totalDeduccionesCfdi)
+        : redondear2(declarado + imssObrero + infonavit + otrasDeducciones);
+    const diferenciaDeducciones =
+      deduccionesDetalle.length > 0 ? redondear2(totalDedCfdi - sumaDetalle) : 0;
+
+    const estatusSat = (r.estatusSat ?? (r.esManual ? 'MANUAL' : 'VIGENTE')).toUpperCase();
+    const cancelado = estatusSat.includes('CANCEL');
+    const periodicidadExacta = r.periodicidadExacta ?? true;
+    const fuenteIsr = r.fuenteIsr ?? (r.esManual ? 'deduccion_002' : declarado > 0 ? 'deduccion_002' : 'ninguno');
+    const fuenteGravado = r.fuenteGravado ?? (base > 0 ? 'cfdi_total_gravado' : 'cero');
+
     const calc = calcularIsrAnexo8(base, r.periodicidad);
     const diferencia = redondear2(declarado - calc.isrEsperado);
 
     let estado: 'correcto' | 'faltante' | 'exceso' = 'correcto';
-    if (Math.abs(diferencia) <= 0.50) {
+    if (Math.abs(diferencia) <= TOLERANCIA_ISR_PESOS) {
       estado = 'correcto';
       totalCorrectos++;
-    } else if (diferencia < -0.50) {
+    } else if (diferencia < -TOLERANCIA_ISR_PESOS) {
       estado = 'faltante';
       totalConDiferencia++;
     } else {
@@ -347,8 +450,68 @@ export function validarRetencionesIsrNomina(recibos: ReciboParaValidacionIsr[]):
       totalConDiferencia++;
     }
 
+    const alertas: AlertaValidacionIsr[] = [];
+    if (cancelado) {
+      totalCancelados++;
+      alertas.push({
+        codigo: 'cancelado',
+        severidad: 'error',
+        mensaje: 'CFDI cancelado ante el SAT: excluido del cálculo operativo si filtras solo vigentes.',
+      });
+    }
+    if (!periodicidadExacta) {
+      alertas.push({
+        codigo: 'periodicidad_aproximada',
+        severidad: 'warning',
+        mensaje: `Periodicidad «${r.periodicidadOriginal ?? 'desconocida'}» sin tarifa exacta en Anexo 8; evaluado con tarifa ${r.periodicidad}.`,
+      });
+    }
+    if (fuenteGravado === 'fallback_percepciones') {
+      alertas.push({
+        codigo: 'base_inferida',
+        severidad: 'warning',
+        mensaje: 'Sin TotalGravado explícito en el CFDI; se usó el total de percepciones como base gravada.',
+      });
+    }
+    if (fuenteIsr === 'respaldo_taxes_withheld') {
+      alertas.push({
+        codigo: 'isr_respaldo',
+        severidad: 'warning',
+        mensaje: 'No hubo partida de deducción clave 002 (ISR); se tomó el respaldo taxes_withheld del comprobante.',
+      });
+    }
+    if (subsidio > 0) {
+      alertas.push({
+        codigo: 'subsidio_aplicado',
+        severidad: 'info',
+        mensaje: `Incluye subsidio para el empleo (${fmtMxn(subsidio)}) en Otros Pagos; puede explicar diferencias frente al ISR bruto de tarifa.`,
+      });
+    }
+    if (Math.abs(diferenciaDeducciones) > TOLERANCIA_ISR_PESOS) {
+      totalDescuadresDeducciones++;
+      alertas.push({
+        codigo: 'descuadre_deducciones',
+        severidad: 'warning',
+        mensaje: `Descuadre entre TotalDeducciones del CFDI (${fmtMxn(totalDedCfdi)}) y la suma de partidas (${fmtMxn(sumaDetalle)}): ${diferenciaDeducciones > 0 ? '+' : ''}${fmtMxn(diferenciaDeducciones)}.`,
+      });
+    }
+    if (!r.esManual && calc.isrEsperado > TOLERANCIA_ISR_PESOS && declarado === 0 && subsidio === 0) {
+      alertas.push({
+        codigo: 'sin_deduccion_isr',
+        severidad: 'warning',
+        mensaje: 'La base gravada genera ISR en Anexo 8, pero el CFDI no reporta retención 002 ni subsidio al empleo.',
+      });
+    }
+
+    if (alertas.length > 0) totalConAlertas++;
+
     sumaIsrDeclarado = redondear2(sumaIsrDeclarado + declarado);
     sumaIsrEsperado = redondear2(sumaIsrEsperado + calc.isrEsperado);
+    sumaSubsidioEmpleo = redondear2(sumaSubsidioEmpleo + subsidio);
+    sumaImssObrero = redondear2(sumaImssObrero + imssObrero);
+    sumaInfonavit = redondear2(sumaInfonavit + infonavit);
+    sumaOtrasDeducciones = redondear2(sumaOtrasDeducciones + otrasDeducciones);
+    sumaDeduccionesCfdi = redondear2(sumaDeduccionesCfdi + totalDedCfdi);
 
     detalles.push({
       id: r.id,
@@ -356,11 +519,31 @@ export function validarRetencionesIsrNomina(recibos: ReciboParaValidacionIsr[]):
       numEmpleado: r.numEmpleado,
       nombre: r.nombre,
       rfc: r.rfc,
+      fechaPago: r.fechaPago,
       baseGravada: base,
+      exento,
       periodicidad: r.periodicidad,
+      periodicidadOriginal: r.periodicidadOriginal,
+      periodicidadExacta,
+      estatusSat,
+      cancelado,
       isrDeclarado: declarado,
       isrEsperado: calc.isrEsperado,
       diferencia,
+      subsidioEmpleo: subsidio,
+      isrNetoTrasSubsidio: redondear2(declarado - subsidio),
+      imssObrero,
+      infonavit,
+      otrasDeducciones,
+      totalDeduccionesCfdi: totalDedCfdi,
+      sumaDeduccionesDetalle: sumaDetalle,
+      diferenciaDeducciones,
+      fuenteIsr,
+      fuenteGravado,
+      deduccionesDetalle,
+      otrosPagosDetalle,
+      alertas,
+      esManual: Boolean(r.esManual),
       estado,
       tasaAplicada: calc.tasa,
       limiteInferior: calc.limite,
@@ -375,9 +558,17 @@ export function validarRetencionesIsrNomina(recibos: ReciboParaValidacionIsr[]):
     totalEvaluados: recibos.length,
     totalCorrectos,
     totalConDiferencia,
+    totalConAlertas,
+    totalCancelados,
+    totalDescuadresDeducciones,
     sumaIsrDeclarado,
     sumaIsrEsperado,
     diferenciaNeta,
+    sumaSubsidioEmpleo,
+    sumaImssObrero,
+    sumaInfonavit,
+    sumaOtrasDeducciones,
+    sumaDeduccionesCfdi,
     detalles,
   };
 }
