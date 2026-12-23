@@ -94,7 +94,11 @@ function periodoActual(): { anio: number; mes: number } {
     month: "2-digit",
   }).format(new Date());
   const [y, m] = hoy.split("-").map(Number);
-  return { anio: y, mes: m };
+  const fallback = new Date();
+  return {
+    anio: y ?? fallback.getFullYear(),
+    mes: m ?? fallback.getMonth() + 1,
+  };
 }
 
 /** Extrae archivos .pdf de un .zip en el navegador usando `fflate`. */
@@ -221,14 +225,14 @@ export async function validarCsfContraCfdi(
 
   const rows = [
     ...((emitidosRes?.data ?? []) as Array<Record<string, unknown>>).map((r) => ({
-      nombre: String(r.issuer_name ?? ""),
-      regimen: String(r.issuer_tax_regime ?? ""),
-      cp: String(r.lugar_expedicion ?? ""),
+      nombre: String(r["issuer_name"] ?? ""),
+      regimen: String(r["issuer_tax_regime"] ?? ""),
+      cp: String(r["lugar_expedicion"] ?? ""),
     })),
     ...((recibidosRes?.data ?? []) as Array<Record<string, unknown>>).map((r) => ({
-      nombre: String(r.receiver_name ?? ""),
-      regimen: String(r.receiver_tax_regime ?? ""),
-      cp: String(r.receiver_domicilio_cp ?? ""),
+      nombre: String(r["receiver_name"] ?? ""),
+      regimen: String(r["receiver_tax_regime"] ?? ""),
+      cp: String(r["receiver_domicilio_cp"] ?? ""),
     })),
   ];
 
@@ -248,7 +252,7 @@ export async function validarCsfContraCfdi(
         campo: "razon_social",
         nivel: "alerta",
         csfValor: csf.razonSocial,
-        cfdiValor: difNombre[0].nombre,
+        cfdiValor: difNombre[0]?.nombre ?? "",
         mensaje: `${difNombre.length} CFDI con razón social distinta a la CSF (CFDI 4.0 exige coincidencia exacta sin régimen de capital).`,
         cfdisAfectados: difNombre.length,
       });
@@ -271,7 +275,7 @@ export async function validarCsfContraCfdi(
         campo: "regimen_fiscal",
         nivel: "alerta",
         csfValor: [...regimenesCsf].join(", "),
-        cfdiValor: difReg[0].regimen,
+        cfdiValor: difReg[0]?.regimen ?? "",
         mensaje: `${difReg.length} CFDI con régimen fiscal distinto al de la CSF.`,
         cfdisAfectados: difReg.length,
       });
@@ -294,7 +298,7 @@ export async function validarCsfContraCfdi(
         campo: "codigo_postal",
         nivel: "alerta",
         csfValor: cpCsf,
-        cfdiValor: difCp[0].cp,
+        cfdiValor: difCp[0]?.cp ?? "",
         mensaje: `${difCp.length} CFDI con código postal distinto al domicilio fiscal (${cpCsf}).`,
         cfdisAfectados: difCp.length,
       });
@@ -604,19 +608,19 @@ export async function sincronizarCsfEnKontia(opts: {
     const perfilPayload: Record<string, unknown> = {
       status: opts.csf.estatusNormalizado === "cancelled" ? "inactive" : "active",
     };
-    if (opts.csf.nombreComercial) perfilPayload.commercial_name = opts.csf.nombreComercial;
+    if (opts.csf.nombreComercial) perfilPayload["commercial_name"] = opts.csf.nombreComercial;
     if (opts.csf.domicilio.codigoPostal)
-      perfilPayload.postal_code = opts.csf.domicilio.codigoPostal;
-    if (opts.csf.domicilio.calleYNumero) perfilPayload.street = opts.csf.domicilio.calleYNumero;
-    if (opts.csf.domicilio.colonia) perfilPayload.colony = opts.csf.domicilio.colonia;
-    if (opts.csf.domicilio.municipio) perfilPayload.municipality = opts.csf.domicilio.municipio;
+      perfilPayload["postal_code"] = opts.csf.domicilio.codigoPostal;
+    if (opts.csf.domicilio.calleYNumero) perfilPayload["street"] = opts.csf.domicilio.calleYNumero;
+    if (opts.csf.domicilio.colonia) perfilPayload["colony"] = opts.csf.domicilio.colonia;
+    if (opts.csf.domicilio.municipio) perfilPayload["municipality"] = opts.csf.domicilio.municipio;
     if (opts.csf.domicilio.entidadFederativa)
-      perfilPayload.state = opts.csf.domicilio.entidadFederativa;
+      perfilPayload["state"] = opts.csf.domicilio.entidadFederativa;
     if (opts.csf.actividades[0]?.descripcion) {
-      perfilPayload.economic_activity = opts.csf.actividades[0].descripcion;
+      perfilPayload["economic_activity"] = opts.csf.actividades[0].descripcion;
     }
     if (opts.csf.fechaInicioOperaciones) {
-      perfilPayload.operations_start = opts.csf.fechaInicioOperaciones;
+      perfilPayload["operations_start"] = opts.csf.fechaInicioOperaciones;
     }
 
     const perfil = await sb.rpc("save_client_profile", {
@@ -650,8 +654,8 @@ export async function sincronizarCsfEnKontia(opts: {
         legalEntityId: entityId,
         actorId: opts.actorId,
         csf: opts.csf,
-        anio: opts.anioObligaciones,
-        mes: opts.mesObligaciones,
+        ...(opts.anioObligaciones !== undefined ? { anio: opts.anioObligaciones } : {}),
+        ...(opts.mesObligaciones !== undefined ? { mes: opts.mesObligaciones } : {}),
       });
       obCreadas = obRes.creadas;
       obExistentes = obRes.existentes;

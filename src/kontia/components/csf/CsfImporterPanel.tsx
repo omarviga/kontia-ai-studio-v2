@@ -32,8 +32,8 @@ interface ItemCsf {
   archivo: string;
   fileRef?: File;
   csf?: CsfExtraida;
-  error?: string;
-  errorMotor?: "ia" | "local";
+  error?: string | undefined;
+  errorMotor?: "ia" | "local" | undefined;
   rolDetectado?: DestinoCsf | "nuevo";
   destino: DestinoCsf;
   sincronizarRegimenes: boolean;
@@ -42,7 +42,7 @@ interface ItemCsf {
   validacion?: ResultadoValidacionCfdi40;
   validando?: boolean;
   resultado?: ResultadoSincronizacionCsf;
-  errorSync?: string;
+  errorSync?: string | undefined;
   guardando?: boolean;
 }
 
@@ -220,8 +220,7 @@ export function CsfImporterPanel({
     const pareceXml = /^<\?xml|^<[a-zA-Z0-9_:-]+[\s>]/i.test(contenido);
     try {
       const csf = await analizarCsfConIaTexto({
-        xmlText: pareceXml ? contenido : undefined,
-        rawText: pareceXml ? undefined : contenido,
+        ...(pareceXml ? { xmlText: contenido } : { rawText: contenido }),
         fileName: pareceXml ? "texto-xml.xml" : "texto-ocr.txt",
         targetRoleHint: destinoInicial,
         organizationId,
@@ -292,8 +291,8 @@ export function CsfImporterPanel({
         destino: item.destino,
         sincronizarRegimenes: item.sincronizarRegimenes,
         sincronizarObligaciones: item.sincronizarObligaciones,
-        anioObligaciones: anio,
-        mesObligaciones: mes,
+        ...(anio !== undefined && Number.isFinite(anio) ? { anioObligaciones: anio } : {}),
+        ...(mes !== undefined && Number.isFinite(mes) ? { mesObligaciones: mes } : {}),
       });
       updateItem(item.id, { guardando: false, resultado: res });
       onSynced?.(res);

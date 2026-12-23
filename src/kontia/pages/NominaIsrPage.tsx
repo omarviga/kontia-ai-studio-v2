@@ -38,6 +38,8 @@ export function NominaIsrPage() {
       <ValidacionIsrNominaPanel
         organizationId={activeOrganization?.id ?? null}
         legalEntityId={entityId}
+        empresaNombre={empresaActiva?.legal_name ?? activeOrganization?.name ?? null}
+        empresaRfc={empresaActiva?.rfc ?? null}
       />
     </div>
   );

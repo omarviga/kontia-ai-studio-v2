@@ -150,8 +150,9 @@ export function fechaEsAIso(texto: string | null | undefined): string | null {
   if (dmy) return `${dmy[3]}-${dmy[2]}-${dmy[1]}`;
   const larga = limpio.match(/(\d{1,2})\s+DE\s+([A-ZÁÉÍÓÚÑ]+)\s+DE\s+(\d{4})/);
   if (larga) {
-    const mes = MESES_ES[larga[2].normalize("NFD").replace(/[\u0300-\u036f]/g, "")];
-    if (mes) {
+    const mesClave = (larga[2] ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+    const mes = MESES_ES[mesClave];
+    if (mes && larga[1] && larga[3]) {
       return `${larga[3]}-${mes}-${larga[1].padStart(2, "0")}`;
     }
   }
@@ -163,7 +164,7 @@ export function fechaEsAIso(texto: string | null | undefined): string | null {
 export function mapearRegimenSat(descripcion: string): string | null {
   const limpio = normalizarTexto(descripcion);
   const directo = limpio.match(/\b(60[1356789]|61[012456]|62[0123456])\b/);
-  if (directo) return directo[1];
+  if (directo?.[1]) return directo[1];
   for (const regla of REGIMENES_MAP) {
     if (regla.patron.test(limpio)) return regla.codigo;
   }
@@ -478,7 +479,7 @@ export function parsearCsfDesdeItems(
     const line = unirItems(f.items);
 
     const idCifMatch = line.match(/idCIF:\s*(\d+)/i);
-    if (idCifMatch) idCif = idCifMatch[1];
+    if (idCifMatch?.[1]) idCif = idCifMatch[1];
 
     if (/Lugar y Fecha de Emisi[oó]n/i.test(line)) {
       enEmision = true;
@@ -511,7 +512,7 @@ export function parsearCsfDesdeItems(
 
     if (!enDomicilio) {
       const mRfc = line.match(/^RFC:\s*([A-ZÑ&]{3,4}\d{6}[A-Z0-9]{3})/i);
-      if (mRfc) rfc = mRfc[1].toUpperCase();
+      if (mRfc?.[1]) rfc = mRfc[1].toUpperCase();
 
       const mRaz = line.match(/^Denominaci[oó]n\/Raz[oó]n Social:\s*(.*)$/i);
       if (mRaz && mRaz[1]) razonSocial = normalizarTexto(mRaz[1]);
@@ -538,25 +539,26 @@ export function parsearCsfDesdeItems(
       for (const col of [izq, der]) {
         if (!col) continue;
         let m: RegExpMatchArray | null;
-        if ((m = col.match(/C[oó]digo Postal:\s*(\d{5})/i))) dom.codigoPostal = m[1];
+        if ((m = col.match(/C[oó]digo Postal:\s*(\d{5})/i)) && m[1]) dom.codigoPostal = m[1];
         else if ((m = col.match(/Tipo de Vialidad:\s*(.*)/i)))
-          dom.tipoVialidad = normalizarTexto(m[1]);
+          dom.tipoVialidad = normalizarTexto(m[1] ?? "");
         else if ((m = col.match(/Nombre de Vialidad:\s*(.*)/i)))
-          dom.nombreVialidad = normalizarTexto(m[1]);
+          dom.nombreVialidad = normalizarTexto(m[1] ?? "");
         else if ((m = col.match(/N[uú]mero Exterior:\s*(.*)/i)))
-          dom.numeroExterior = normalizarTexto(m[1]);
+          dom.numeroExterior = normalizarTexto(m[1] ?? "");
         else if ((m = col.match(/N[uú]mero Interior:\s*(.*)/i)))
-          dom.numeroInterior = normalizarTexto(m[1]);
+          dom.numeroInterior = normalizarTexto(m[1] ?? "");
         else if ((m = col.match(/Nombre de la Colonia:\s*(.*)/i)))
-          dom.colonia = normalizarTexto(m[1]);
+          dom.colonia = normalizarTexto(m[1] ?? "");
         else if ((m = col.match(/Nombre de la Localidad:\s*(.*)/i)))
-          dom.localidad = normalizarTexto(m[1]);
+          dom.localidad = normalizarTexto(m[1] ?? "");
         else if ((m = col.match(/Municipio o Demarcaci[oó]n Territorial:\s*(.*)/i)))
-          dom.municipio = normalizarTexto(m[1]);
+          dom.municipio = normalizarTexto(m[1] ?? "");
         else if ((m = col.match(/Nombre de la Entidad Federativa:\s*(.*)/i)))
-          dom.entidadFederativa = normalizarTexto(m[1]);
-        else if ((m = col.match(/Entre Calle:\s*(.*)/i))) dom.entreCalle = normalizarTexto(m[1]);
-        else if ((m = col.match(/Y Calle:\s*(.*)/i))) dom.yCalle = normalizarTexto(m[1]);
+          dom.entidadFederativa = normalizarTexto(m[1] ?? "");
+        else if ((m = col.match(/Entre Calle:\s*(.*)/i)))
+          dom.entreCalle = normalizarTexto(m[1] ?? "");
+        else if ((m = col.match(/Y Calle:\s*(.*)/i))) dom.yCalle = normalizarTexto(m[1] ?? "");
       }
     }
   }
@@ -573,7 +575,7 @@ export function parsearCsfDesdeItems(
   if (!rfc) {
     for (const f of todasLasFilas) {
       const m = f.text.match(/\b([A-ZÑ&]{3,4}\d{6}[A-Z0-9]{3})\b/);
-      if (m) {
+      if (m?.[1]) {
         rfc = m[1].toUpperCase();
         break;
       }
@@ -673,9 +675,10 @@ export function parsearCsfDesdeItems(
           fechaFin: fechaEsAIso(colFin),
         });
       } else if (colDesc && actividades.length > 0 && !/Av\. Hidalgo/i.test(t)) {
-        actividades[actividades.length - 1].descripcion = normalizarTexto(
-          `${actividades[actividades.length - 1].descripcion} ${colDesc}`,
-        );
+        const lastAct = actividades[actividades.length - 1];
+        if (lastAct) {
+          lastAct.descripcion = normalizarTexto(`${lastAct.descripcion} ${colDesc}`);
+        }
       }
     } else if (seccion === "regimenes") {
       if (/^R[eé]gimen\b.*Fecha Inicio/i.test(t)) continue;
@@ -691,8 +694,10 @@ export function parsearCsfDesdeItems(
         });
       } else if (colDesc && regimenes.length > 0 && !/Av\. Hidalgo/i.test(t)) {
         const last = regimenes[regimenes.length - 1];
-        last.descripcion = normalizarTexto(`${last.descripcion} ${colDesc}`);
-        last.codigoSat = mapearRegimenSat(last.descripcion);
+        if (last) {
+          last.descripcion = normalizarTexto(`${last.descripcion} ${colDesc}`);
+          last.codigoSat = mapearRegimenSat(last.descripcion);
+        }
       }
     } else if (seccion === "obligaciones") {
       if (/^Descripci[oó]n de la Obligaci[oó]n/i.test(t)) continue;
@@ -739,7 +744,7 @@ export function parsearCsfDesdeItems(
   const vigencia = calcularVigenciaCsf(fechaEmision, referenciaHoyIso);
 
   const csf: CsfExtraida = {
-    archivo,
+    ...(archivo !== undefined ? { archivo } : {}),
     origen: "pdf_coords",
     rfc,
     idCif,
@@ -829,7 +834,7 @@ export function parsearCsfDesdeTexto(
   }
 
   const csf: CsfExtraida = {
-    archivo,
+    ...(archivo !== undefined ? { archivo } : {}),
     origen,
     rfc,
     idCif,

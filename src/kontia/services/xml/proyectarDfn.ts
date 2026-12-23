@@ -47,7 +47,7 @@ export function proyectarDfnDesdeCfdi(
       quantity: Number.isFinite(quantity) ? quantity : 1,
       unitPrice: Number.isFinite(unitPrice) ? unitPrice : 0,
       amount: Number.isFinite(amount) ? amount : 0,
-      unitCode: c.clave_unidad || undefined,
+      ...(c.clave_unidad ? { unitCode: c.clave_unidad } : {}),
     };
   });
 
