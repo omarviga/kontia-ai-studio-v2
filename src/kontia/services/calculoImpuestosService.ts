@@ -45,9 +45,18 @@ export const ETIQUETA_ROL: Record<RolFiscal, string> = {
   deduccion_autorizada: 'Deducción autorizada',
 };
 
-/** Prefijos del código agrupador SAT → papel fiscal (migración 0051). */
+/**
+ * Prefijos del código agrupador SAT → papel fiscal.
+ * Incluye los códigos oficiales del Anexo 24 RMF (118 IVA acreditable pagado,
+ * 208 IVA trasladado cobrado) además de los prefijos históricos del catálogo
+ * semilla de KONTIA (106 / 203) para compatibilidad. Las cuentas pendientes
+ * PPD (119 / 209) NO se incluyen intencionalmente: no causan ni acreditan IVA
+ * hasta su cobro o pago efectivo.
+ */
 const AGRUPADOR_A_ROL: Array<{ prefijo: string; rol: RolFiscal }> = [
+  { prefijo: '118', rol: 'iva_acreditable' },
   { prefijo: '106', rol: 'iva_acreditable' },
+  { prefijo: '208', rol: 'iva_trasladado' },
   { prefijo: '203', rol: 'iva_trasladado' },
   { prefijo: '401', rol: 'ingreso_acumulable' },
   { prefijo: '402', rol: 'ingreso_acumulable' },
@@ -117,8 +126,13 @@ export function clasificarCuenta(cuenta: CuentaFiscal): ClasificacionCuenta {
 /** Convierte un importe decimal a centavos con redondeo mitad-arriba. Sin aritmética float. */
 export function aCentavos(valor: number | string | null | undefined): Centavos {
   if (valor === null || valor === undefined || valor === '') return 0;
-  const texto = String(valor).trim().replace(/,/g, '');
-  const coincidencia = /^(-?)(\d+)(?:\.(\d+))?$/.exec(texto);
+  let texto = String(valor).trim().replace(/,/g, '');
+  if (/^[+-]?\d+(?:\.\d+)?[eE][+-]?\d+$/.test(texto)) {
+    const n = Number(texto);
+    if (!Number.isFinite(n)) throw new Error(`Importe inválido: «${texto}».`);
+    texto = n.toFixed(6);
+  }
+  const coincidencia = /^([+-]?)(\d+)(?:\.(\d+))?$/.exec(texto);
   if (!coincidencia) throw new Error(`Importe inválido: «${texto}».`);
   const signo = coincidencia[1] === '-' ? -1 : 1;
   const enteros = coincidencia[2];

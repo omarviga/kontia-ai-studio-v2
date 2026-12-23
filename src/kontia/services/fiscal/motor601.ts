@@ -253,7 +253,7 @@ export function calcular601(entrada: EntradaMotor601): ResultadoMotor601 {
   const ivaTrasladado = noNeg(cents(entrada.ivaTrasladadoCentavos));
   const ivaAcreditableBruto = noNeg(cents(entrada.ivaAcreditableCentavos));
   const ivaNoAcreditable = Math.min(ivaAcreditableBruto, noNeg(cents(entrada.ivaNoAcreditableCentavos)));
-  const iva69b = Math.min(ivaAcreditableBruto, noNeg(cents(entrada.iva69bDefinitivoCentavos)));
+  const iva69b = Math.min(noNeg(ivaAcreditableBruto - ivaNoAcreditable), noNeg(cents(entrada.iva69bDefinitivoCentavos)));
   const ivaAcreditable = noNeg(ivaAcreditableBruto - ivaNoAcreditable - iva69b);
   const ivaRetenido = noNeg(cents(entrada.ivaRetenidoCentavos));
   const saldoFavor = noNeg(cents(entrada.saldoFavorIvaAnteriorCentavos));
@@ -287,7 +287,9 @@ export function calcular601(entrada: EntradaMotor601): ResultadoMotor601 {
       aFavorCentavos: ivaAFavor,
     },
     isr: {
-      modo: 'anual',
+      modo: entrada.periodo.month >= 1 && entrada.periodo.month <= 11 && isrProvisional !== null
+        ? 'provisional'
+        : 'anual',
       coeficiente: entrada.coeficienteAnual ?? null,
       utilidadProvisionalCentavos: utilidadProvisional,
       isrProvisionalCentavos: isrProvisional,

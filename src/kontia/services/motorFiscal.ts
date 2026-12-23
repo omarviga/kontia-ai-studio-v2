@@ -100,6 +100,153 @@ interface HallazgoFila {
   estado: 'abierto';
 }
 
+export interface RetencionConceptoEvaluada {
+  cfdiId: string;
+  conceptoId: string;
+  comunes: Omit<
+    HallazgoFila,
+    | 'regla_codigo'
+    | 'severidad'
+    | 'importe_observado'
+    | 'estado_retencion'
+    | 'importe_exigible'
+    | 'regla_codigo_exigible'
+    | 'motivo'
+    | 'fundamento'
+  >;
+  resultado: {
+    regla: string;
+    impuesto: 'ISR' | 'IVA';
+    estado: HallazgoFila['estado_retencion'];
+    importe_observado: number;
+    importe_exigible: number | null;
+    motivo: string;
+    fundamento: string;
+  };
+}
+
+const round2 = (n: number): number => Math.round((Number.isFinite(n) ? n : 0) * 100) / 100;
+
+/**
+ * Concilia las retenciones evaluadas contra el importe declarado a nivel CFDI
+ * (`ret_iva` / `ret_isr`). En lugar de comparar cada concepto aislado contra el
+ * total de la factura (lo que generaba falsos positivos en CFDI con varios
+ * conceptos de servicio), suma las retenciones aprobadas por `(cfdiId, impuesto)`.
+ *
+ * - Si el total acumulado coincide con lo declarado (±tolerancia), no emite hallazgo.
+ * - Si hay diferencia real en 1 concepto, ancla el hallazgo a ese `concepto_id`.
+ * - Si hay diferencia real en varios conceptos, emite 1 hallazgo consolidado a nivel
+ *   CFDI (`concepto_id: null`) con el total esperado y la diferencia exacta.
+ * - Los resultados `SIN-CLASIFICACION`, `SIN-REGLA` y `requiere_revision` siguen
+ *   reportándose por concepto para revisión humana.
+ */
+export function conciliarRetencionesPorCfdi(params: {
+  evaluaciones: RetencionConceptoEvaluada[];
+  declaradoPorCfdi: Map<string, { iva: number; isr: number }>;
+  tolerancia?: number;
+}): { porConcepto: HallazgoFila[]; porCfdi: HallazgoFila[] } {
+  const tolerancia = params.tolerancia ?? 0.01;
+  const porConcepto: HallazgoFila[] = [];
+  const porCfdi: HallazgoFila[] = [];
+  const grupos = new Map<string, RetencionConceptoEvaluada[]>();
+
+  for (const ev of params.evaluaciones) {
+    const r = ev.resultado;
+    if (r.regla === 'SIN-CLASIFICACION' || r.regla === 'SIN-REGLA') {
+      porConcepto.push({
+        ...ev.comunes,
+        regla_codigo: r.regla,
+        severidad: 'info',
+        importe_observado: null,
+        estado_retencion: 'requiere_revision',
+        importe_exigible: null,
+        regla_codigo_exigible: null,
+        motivo: r.motivo,
+        fundamento: 'Sin regla aprobada aplicable: no se determina obligación.',
+      });
+      continue;
+    }
+
+    if (r.estado !== 'calculada') {
+      // Reglas en borrador o no vigentes se informan para revisión sin mezclarse
+      // con la conciliación automática de retenciones aprobadas.
+      porConcepto.push({
+        ...ev.comunes,
+        regla_codigo: r.regla,
+        severidad: 'advertencia',
+        importe_observado: r.importe_observado,
+        estado_retencion: r.estado,
+        importe_exigible: null,
+        regla_codigo_exigible: null,
+        motivo: r.motivo,
+        fundamento: r.fundamento,
+      });
+      continue;
+    }
+
+    const key = `${ev.cfdiId}|${r.impuesto}`;
+    const arr = grupos.get(key) ?? [];
+    arr.push(ev);
+    grupos.set(key, arr);
+  }
+
+  for (const items of grupos.values()) {
+    const primero = items[0];
+    if (!primero) continue;
+    const impuesto = primero.resultado.impuesto;
+    const declInfo = params.declaradoPorCfdi.get(primero.cfdiId) ?? { iva: 0, isr: 0 };
+    const declarado = round2(impuesto === 'IVA' ? declInfo.iva : declInfo.isr);
+    const totalEsperado = round2(
+      items.reduce((acc, it) => acc + Number(it.resultado.importe_observado ?? 0), 0)
+    );
+    const totalExigible = round2(
+      items.reduce((acc, it) => acc + Number(it.resultado.importe_exigible ?? 0), 0)
+    );
+    const diferencia = round2(totalEsperado - declarado);
+
+    if (Math.abs(diferencia) <= tolerancia) continue;
+
+    if (items.length === 1) {
+      const r = primero.resultado;
+      porConcepto.push({
+        ...primero.comunes,
+        regla_codigo: r.regla,
+        severidad: 'error',
+        importe_observado: totalEsperado,
+        estado_retencion: r.estado,
+        importe_exigible: totalExigible,
+        regla_codigo_exigible: r.regla,
+        motivo:
+          `${r.motivo} El CFDI declara ${declarado.toFixed(2)} de retención de ${impuesto}: ` +
+          `diferencia de ${diferencia.toFixed(2)}.`,
+        fundamento: r.fundamento,
+      });
+    } else {
+      const reglasUnicas = [...new Set(items.map((it) => it.resultado.regla))];
+      const fundamentosUnicos = [...new Set(items.map((it) => it.resultado.fundamento).filter(Boolean))];
+      const reglaCodigo =
+        reglasUnicas.length === 1 ? reglasUnicas[0] : `RET-${impuesto}-CONSOLIDADA`;
+      porCfdi.push({
+        ...primero.comunes,
+        concepto_id: null,
+        regla_codigo: reglaCodigo,
+        severidad: 'error',
+        importe_observado: totalEsperado,
+        estado_retencion: 'calculada',
+        importe_exigible: totalExigible,
+        regla_codigo_exigible: reglaCodigo,
+        motivo:
+          `Consolidado de ${items.length} conceptos de servicio (${reglasUnicas.join(', ')}): ` +
+          `retención esperada total de ${impuesto} ${totalEsperado.toFixed(2)}. ` +
+          `El CFDI declara ${declarado.toFixed(2)}: diferencia de ${diferencia.toFixed(2)}.`,
+        fundamento: fundamentosUnicos.join(' | '),
+      });
+    }
+  }
+
+  return { porConcepto, porCfdi };
+}
+
 /**
  * Ejecuta el motor para una entidad legal.
  *
@@ -242,6 +389,13 @@ export async function ejecutarMotorFiscal(params: {
 
   // ------------------------------------------------- 5. Clasificar y actualizar
   const hallazgos: HallazgoFila[] = [];
+  const evaluacionesRetencion: RetencionConceptoEvaluada[] = [];
+  const declaradoPorCfdi = new Map<string, { iva: number; isr: number }>(
+    cfdis.map((c) => [
+      String(c.id),
+      { iva: Number(c.ret_iva ?? 0), isr: Number(c.ret_isr ?? 0) },
+    ])
+  );
   const actualizaciones: Array<Record<string, unknown>> = [];
   const ahora = new Date().toISOString();
 
@@ -348,47 +502,21 @@ export async function ejecutarMotorFiscal(params: {
       reglas: reglas.filter((r) => reglaVigente(r, fecha)),
     });
 
-    // Retención YA declarada en el CFDI por el emisor.
-    const declaradoIva = Number(cfdi.ret_iva ?? 0);
-    const declaradoIsr = Number(cfdi.ret_isr ?? 0);
-
     for (const r of resultados) {
-      if (r.regla === 'SIN-CLASIFICACION' || r.regla === 'SIN-REGLA') {
-        // Sin regla aplicable: se informa, no se calcula.
-        hallazgos.push({
-          ...comunes,
-          regla_codigo: r.regla,
-          severidad: 'info',
-          importe_observado: null,
-          estado_retencion: 'requiere_revision',
-          importe_exigible: null,
-          regla_codigo_exigible: null,
-          motivo: r.motivo,
-          fundamento: 'Sin regla aprobada aplicable: no se determina obligación.',
-        });
-        continue;
-      }
-
-      const declarado = r.impuesto === 'IVA' ? declaradoIva : declaradoIsr;
-      const esperado = r.importe_observado;
-      // Si lo declarado cubre lo esperado, no hay hallazgo que reportar.
-      if (Math.abs(esperado - declarado) <= 0.01) continue;
-
-      hallazgos.push({
-        ...comunes,
-        regla_codigo: r.regla,
-        severidad: r.estado === 'calculada' ? 'error' : 'advertencia',
-        importe_observado: esperado,
-        estado_retencion: r.estado,
-        importe_exigible: r.importe_exigible,
-        regla_codigo_exigible: r.importe_exigible !== null ? r.regla : null,
-        motivo:
-          `${r.motivo} El CFDI declara ${declarado.toFixed(2)} de retención de ${r.impuesto}: ` +
-          `diferencia de ${(esperado - declarado).toFixed(2)}.`,
-        fundamento: r.fundamento,
+      evaluacionesRetencion.push({
+        cfdiId: concepto.cfdi_document_id,
+        conceptoId: concepto.id,
+        comunes,
+        resultado: r,
       });
     }
   }
+
+  const retencionesConciliadas = conciliarRetencionesPorCfdi({
+    evaluaciones: evaluacionesRetencion,
+    declaradoPorCfdi,
+  });
+  hallazgos.push(...retencionesConciliadas.porConcepto);
 
   // ------------------------------------------------ 6. Persistir clasificación
   for (let i = 0; i < actualizaciones.length; i += 200) {
@@ -762,6 +890,7 @@ export async function ejecutarMotorFiscal(params: {
   }
 
   resumen.hallazgos_materialidad = hallazgosCfdi.length;
+  hallazgosCfdi.push(...retencionesConciliadas.porCfdi);
 
   // ------------------------------------------------- 7. Persistir hallazgos
   // NO se usa upsert con `onConflict`: los índices únicos son PARCIALES
