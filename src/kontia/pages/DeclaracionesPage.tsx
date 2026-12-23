@@ -67,6 +67,7 @@ import {
   type EstadoConciliacionRetencion,
   type ObligacionRetencionResumen,
 } from '@/kontia/services/retencionesService';
+import { ComparacionCruzadaIvaIsrPanel } from '@/kontia/components/obligaciones/ComparacionCruzadaIvaIsrPanel';
 
 const INPUT =
   'w-full rounded-lg border border-outline-variant bg-surface-container-lowest px-2 py-1.5 font-body-sm text-on-surface focus:outline-none focus:ring-1 focus:ring-primary';
@@ -1298,6 +1299,16 @@ export function DeclaracionesPage() {
           </Badge>
         </div>
       </section>
+
+      {orgId && entidadId && entidadRfc && (
+        <ComparacionCruzadaIvaIsrPanel
+          organizationId={orgId}
+          legalEntityId={entidadId}
+          rfcEntidad={entidadRfc}
+          empresaNombre={activeOrganization?.name ?? null}
+          periodo={periodo}
+        />
+      )}
 
       <section className="mt-4 rounded-xl border border-outline-variant p-space-sm">
         <h2 className="font-label-sm font-semibold uppercase tracking-wider">Validar archivo antes de subirlo al SAT</h2>

@@ -13,6 +13,10 @@
  * KONTIA prepara; el contador revisa, firma (e.firma) y presenta en el portal del SAT.
  */
 import { strToU8, zipSync, type Zippable } from "fflate";
+import {
+  generarCsvComparacionCruzada,
+  type ResumenComparacionCruzada,
+} from "./comparacionCruzadaIvaIsrService";
 import { generarTxtDiot } from "./diotService";
 import type { ArchivoContable } from "./contabilidad/paqueteAnexo24";
 import type { PaqueteMensual } from "./paqueteMensualService";
@@ -81,11 +85,24 @@ export interface ManifiestoPaqueteMensual {
   nomina: {
     estado: string;
   };
+  conciliacionCruzada: {
+    estadoGeneral: string;
+    totalCruces: number;
+    totalCorrectos: number;
+    totalAdvertencias: number;
+    totalDiscrepancias: number;
+    cfdisPfSinRetencionIsr: number;
+    toleranciaCentavos: number;
+  } | null;
   archivos: Array<{
     ruta: string;
     tamanoBytes: number;
     sha256: string;
   }>;
+}
+
+export interface OpcionesConstruirPaqueteZip {
+  conciliacionCruzada?: ResumenComparacionCruzada | null | undefined;
 }
 
 export interface PaqueteZipResult {
@@ -247,9 +264,13 @@ export function generarResumenCsvPaquete(paquete: PaqueteMensual): string {
  *   - `resumen/resumen_declaracion_<RFC>_<AAAA><MM>.csv`
  *   - `MANIFIESTO.json` (hashes SHA-256 de cada archivo contenido)
  */
-export async function construirPaqueteMensualZip(paquete: PaqueteMensual): Promise<PaqueteZipResult> {
+export async function construirPaqueteMensualZip(
+  paquete: PaqueteMensual,
+  opciones: OpcionesConstruirPaqueteZip = {},
+): Promise<PaqueteZipResult> {
   const { encabezado, declaracion, diot, anexo24, obligaciones, nomina, conciliacionRetIva } =
     paquete;
+  const cruce = opciones.conciliacionCruzada ?? null;
   const rfcLimpio = limpiarRfc(encabezado.rfc);
   const periodoClave = clavePeriodo(encabezado.anio, encabezado.mes);
   const entradasZip: Zippable = {};
@@ -287,6 +308,16 @@ export async function construirPaqueteMensualZip(paquete: PaqueteMensual): Promi
   // 3. Resumen CSV para revisión del contador en Excel.
   const nombreCsv = `resumen_declaracion_${rfcLimpio}_${periodoClave}.csv`;
   await agregarEntrada(`resumen/${nombreCsv}`, strToU8(generarResumenCsvPaquete(paquete)), 6);
+
+  // 3b. Conciliación fiscal cruzada IVA vs. retenciones ISR (si se incluyó).
+  if (cruce) {
+    const nombreCruceCsv = `conciliacion_iva_isr_${rfcLimpio}_${periodoClave}.csv`;
+    await agregarEntrada(
+      `conciliacion/${nombreCruceCsv}`,
+      strToU8(generarCsvComparacionCruzada(cruce)),
+      6,
+    );
+  }
 
   // 4. Manifiesto verificable con hashes SHA-256.
   const manifiesto: ManifiestoPaqueteMensual = {
@@ -340,6 +371,17 @@ export async function construirPaqueteMensualZip(paquete: PaqueteMensual): Promi
     nomina: {
       estado: nomina.estado,
     },
+    conciliacionCruzada: cruce
+      ? {
+          estadoGeneral: cruce.estadoGeneral,
+          totalCruces: cruce.totalCruces,
+          totalCorrectos: cruce.totalCorrectos,
+          totalAdvertencias: cruce.totalAdvertencias,
+          totalDiscrepancias: cruce.totalDiscrepancias,
+          cfdisPfSinRetencionIsr: cruce.cfdisPfSinRetencionIsr,
+          toleranciaCentavos: cruce.toleranciaCentavos,
+        }
+      : null,
     archivos: registroArchivos,
   };
 

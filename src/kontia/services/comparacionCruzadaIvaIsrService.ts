@@ -24,7 +24,10 @@ import {
 import { tipoPersona } from "@/kontia/services/clasificacionFiscal";
 import { calcularBalanza } from "@/kontia/services/contabilidad/calcularBalanza";
 import { cargarDatosContables } from "@/kontia/services/contabilidad/cargarDatosContables";
-import type { ObligacionRow } from "@/kontia/services/obligacionesService";
+import {
+  listarObligaciones,
+  type ObligacionRow,
+} from "@/kontia/services/obligacionesService";
 import {
   cargarAnalisisRetenciones,
   type AnalisisRetencionesPeriodo,
@@ -658,8 +661,8 @@ export async function cargarComparacionCruzadaIvaIsr(params: {
   rfcEntidad: string;
   anio: number;
   mes: number;
-  obligaciones: EntradaComparacionCruzada["obligaciones"];
-  toleranciaCentavos?: number;
+  obligaciones?: EntradaComparacionCruzada["obligaciones"] | undefined;
+  toleranciaCentavos?: number | undefined;
 }): Promise<ResumenComparacionCruzada> {
   const sb = getSupabase();
   const periodo = `${params.anio}-${String(params.mes).padStart(2, "0")}`;
@@ -669,31 +672,40 @@ export async function cargarComparacionCruzadaIvaIsr(params: {
   const hasta = new Date(Date.UTC(params.anio, params.mes, 0)).toISOString().slice(0, 10);
   const rfcPropio = params.rfcEntidad.trim().toUpperCase();
 
-  const [datosContables, saldoFavorAnterior, cfdisRes, analisisRet] = await Promise.all([
-    cargarDatosContables(params.legalEntityId),
-    obtenerSaldoAFavorIvaAnterior({
-      organizationId: params.organizationId,
-      legalEntityId: params.legalEntityId,
-      anio: params.anio,
-      mes: params.mes,
-    }).catch(() => 0),
-    sb
-      .from("cfdi_documents")
-      .select(
-        "id, uuid, cfdi_type, sat_status, issue_date, issuer_rfc, issuer_name, receiver_rfc, subtotal_amount, iva_amount, ret_isr, ret_iva, payment_method, currency",
-      )
-      .eq("organization_id", params.organizationId)
-      .eq("legal_entity_id", params.legalEntityId)
-      .gte("issue_date", inicio)
-      .lt("issue_date", fin)
-      .order("issue_date", { ascending: true }),
-    cargarAnalisisRetenciones({
-      organizationId: params.organizationId,
-      legalEntityId: params.legalEntityId,
-      anio: params.anio,
-      mes: params.mes,
-    }).catch(() => null),
-  ]);
+  const [datosContables, saldoFavorAnterior, cfdisRes, analisisRet, obligacionesCargadas] =
+    await Promise.all([
+      cargarDatosContables(params.legalEntityId),
+      obtenerSaldoAFavorIvaAnterior({
+        organizationId: params.organizationId,
+        legalEntityId: params.legalEntityId,
+        anio: params.anio,
+        mes: params.mes,
+      }).catch(() => 0),
+      sb
+        .from("cfdi_documents")
+        .select(
+          "id, uuid, cfdi_type, sat_status, issue_date, issuer_rfc, issuer_name, receiver_rfc, subtotal_amount, iva_amount, ret_isr, ret_iva, payment_method, currency",
+        )
+        .eq("organization_id", params.organizationId)
+        .eq("legal_entity_id", params.legalEntityId)
+        .gte("issue_date", inicio)
+        .lt("issue_date", fin)
+        .order("issue_date", { ascending: true }),
+      cargarAnalisisRetenciones({
+        organizationId: params.organizationId,
+        legalEntityId: params.legalEntityId,
+        anio: params.anio,
+        mes: params.mes,
+      }).catch(() => null),
+      params.obligaciones !== undefined
+        ? Promise.resolve(params.obligaciones)
+        : listarObligaciones({
+            organizationId: params.organizationId,
+            legalEntityId: params.legalEntityId,
+            anio: params.anio,
+            mes: params.mes,
+          }).catch(() => [] as EntradaComparacionCruzada["obligaciones"]),
+    ]);
 
   if (cfdisRes.error) {
     throw new Error(`Leyendo CFDI del período para cruce fiscal: ${cfdisRes.error.message}`);
@@ -765,7 +777,7 @@ export async function cargarComparacionCruzadaIvaIsr(params: {
     },
     cfdis,
     analisisRetenciones: analisisRet,
-    obligaciones: params.obligaciones,
+    obligaciones: obligacionesCargadas,
   });
 }
 

@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   Download,
+  FileText,
   MinusCircle,
   RefreshCw,
   Search,
@@ -15,19 +16,24 @@ import {
   type EstadoCruceFiscal,
   type ResumenComparacionCruzada,
 } from "@/kontia/services/comparacionCruzadaIvaIsrService";
+import { descargarPdfConciliacionCruzada } from "@/kontia/services/conciliacionCruzadaPdfService";
 import type { ObligacionRow } from "@/kontia/services/obligacionesService";
 
 interface ComparacionCruzadaIvaIsrPanelProps {
   organizationId: string | null;
   legalEntityId: string | null;
   rfcEntidad: string | null;
+  empresaNombre?: string | null | undefined;
   periodo: string; // YYYY-MM
-  obligaciones: Array<
-    Pick<
-      ObligacionRow,
-      "obligationKey" | "obligationName" | "status" | "calculatedAmount" | "presentedAmount"
-    >
-  >;
+  obligaciones?:
+    | Array<
+        Pick<
+          ObligacionRow,
+          "obligationKey" | "obligationName" | "status" | "calculatedAmount" | "presentedAmount"
+        >
+      >
+    | undefined;
+  onResumenCargado?: ((resumen: ResumenComparacionCruzada | null) => void) | undefined;
 }
 
 type PestanaActiva = "matriz" | "cfdi";
@@ -76,11 +82,14 @@ export function ComparacionCruzadaIvaIsrPanel({
   organizationId,
   legalEntityId,
   rfcEntidad,
+  empresaNombre,
   periodo,
   obligaciones,
+  onResumenCargado,
 }: ComparacionCruzadaIvaIsrPanelProps) {
   const [resumen, setResumen] = useState<ResumenComparacionCruzada | null>(null);
   const [cargando, setCargando] = useState(false);
+  const [exportandoPdf, setExportandoPdf] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [toleranciaCentavos, setToleranciaCentavos] = useState<number>(100);
   const [pestana, setPestana] = useState<PestanaActiva>("matriz");
@@ -106,12 +115,23 @@ export function ComparacionCruzadaIvaIsrPanel({
         toleranciaCentavos,
       });
       setResumen(resultado);
+      onResumenCargado?.(resultado);
     } catch (e) {
       setError((e as Error).message);
+      onResumenCargado?.(null);
     } finally {
       setCargando(false);
     }
-  }, [organizationId, legalEntityId, rfcEntidad, anio, mes, obligaciones, toleranciaCentavos]);
+  }, [
+    organizationId,
+    legalEntityId,
+    rfcEntidad,
+    anio,
+    mes,
+    obligaciones,
+    toleranciaCentavos,
+    onResumenCargado,
+  ]);
 
   useEffect(() => {
     void ejecutarCruce();
@@ -148,6 +168,19 @@ export function ComparacionCruzadaIvaIsrPanel({
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
+  };
+
+  const exportarPdf = async () => {
+    if (!resumen) return;
+    setExportandoPdf(true);
+    setError(null);
+    try {
+      await descargarPdfConciliacionCruzada(resumen, { empresaNombre });
+    } catch (e) {
+      setError(`No se pudo generar el PDF: ${(e as Error).message}`);
+    } finally {
+      setExportandoPdf(false);
+    }
   };
 
   if (!organizationId || !legalEntityId || !rfcEntidad) {
@@ -223,6 +256,16 @@ export function ComparacionCruzadaIvaIsrPanel({
           >
             <Download className="h-3.5 w-3.5" />
             Exportar CSV
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void exportarPdf()}
+            disabled={!resumen || cargando || exportandoPdf}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-outline-variant bg-surface-container-lowest px-3.5 py-2 text-xs font-medium text-on-surface transition-colors hover:bg-surface-container-low focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 disabled:opacity-50 whitespace-nowrap shrink-0"
+          >
+            <FileText className="h-3.5 w-3.5" />
+            {exportandoPdf ? "Generando PDF…" : "Exportar PDF"}
           </button>
         </div>
       </div>
