@@ -2,7 +2,7 @@
  * KONTIA — Validación automatizada de retenciones de ISR de nómina frente al Anexo 8 de la RMF
  * -----------------------------------------------------------------------------------------
  * Compara el ISR retenido declarado en los recibos de nómina frente a las tarifas oficiales
- * vigentes del Anexo 8 de la RMF para periodicidad semanal, quincenal y mensual.
+ * vigentes del Anexo 8 de la RMF para periodicidad diaria, semanal, decenal, catorcenal, quincenal y mensual.
  */
 
 import { PeriodicidadNomina } from './simuladorNomina';
@@ -38,6 +38,20 @@ const TARIFAS_RMF: Record<PeriodicidadNomina, Array<[number, number]>> = {
     [24502.46, 5908.35],
     [32669.92, 8521.94],
     [98009.67, 30737.49],
+  ],
+  // Apartado B, Fracción III — 10 días (decenal, DOF 28/12/2025)
+  decenal: [
+    [0.01, 0],
+    [277.81, 5.30],
+    [2358.11, 138.50],
+    [4144.11, 332.80],
+    [4817.31, 440.50],
+    [5767.61, 610.80],
+    [11632.51, 1863.50],
+    [18334.41, 3439.80],
+    [35003.51, 8440.50],
+    [46671.31, 12174.20],
+    [140013.81, 43910.70],
   ],
   // Tarifa catorcenal — 14 días (B.II × 2, conforme al Art. 96 LISR)
   catorcenal: [
@@ -86,6 +100,7 @@ const TARIFAS_RMF: Record<PeriodicidadNomina, Array<[number, number]>> = {
 export const SECCION_ANEXO8_RMF: Record<PeriodicidadNomina, string> = {
   diario: 'B.I (diaria, 1 día)',
   semanal: 'B.II (semanal, 7 días)',
+  decenal: 'B.III (decenal, 10 días)',
   catorcenal: 'B.II × 2 (catorcenal, 14 días)',
   quincenal: 'B.IV (quincenal, 15 días)',
   mensual: 'B.V (mensual)',
@@ -114,6 +129,7 @@ export const SUBSIDIO_EMPLEO_2026 = {
 export const DIAS_POR_PERIODICIDAD: Record<PeriodicidadNomina, number> = {
   diario: 1,
   semanal: 7,
+  decenal: 10,
   catorcenal: 14,
   quincenal: 15,
   mensual: 30,
@@ -322,6 +338,20 @@ export function obtenerTablaIsrAnexo8(periodicidad: PeriodicidadNomina): Renglon
 }
 
 /**
+ * Tablas completas estructuradas del Anexo 8 RMF 2026 (DOF 28/12/2025)
+ * para consulta directa por periodicidad (diario, semanal, decenal, catorcenal,
+ * quincenal y mensual).
+ */
+export const TARIFAS_ISR_ANEXO8_2026: Readonly<Record<PeriodicidadNomina, ReadonlyArray<RenglonTarifaAnexo8>>> = {
+  diario: obtenerTablaIsrAnexo8('diario'),
+  semanal: obtenerTablaIsrAnexo8('semanal'),
+  decenal: obtenerTablaIsrAnexo8('decenal'),
+  catorcenal: obtenerTablaIsrAnexo8('catorcenal'),
+  quincenal: obtenerTablaIsrAnexo8('quincenal'),
+  mensual: obtenerTablaIsrAnexo8('mensual'),
+};
+
+/**
  * Normaliza la periodicidad proveniente de CFDI Nómina 1.2 (clave SAT o etiqueta)
  * a una de las tarifas soportadas por el validador Anexo 8 RMF.
  */
@@ -335,6 +365,9 @@ export function mapearPeriodicidadNomina(valor: string | null | undefined): {
   }
   if (limpio === '02' || limpio.includes('seman')) {
     return { periodicidad: 'semanal', exacta: true };
+  }
+  if (limpio === '10' || limpio.includes('decen')) {
+    return { periodicidad: 'decenal', exacta: true };
   }
   if (limpio === '03' || limpio.includes('catorc')) {
     return { periodicidad: 'catorcenal', exacta: true };

@@ -60,7 +60,14 @@ function crearReciboCfdi(override: Partial<ReciboNominaExportable> = {}): Recibo
 
 describe("validadorIsrNomina — motor paso a paso Anexo 8 RMF", () => {
   it("devuelve las 11 tarifas ordenadas con límite superior consecutivo", () => {
-    for (const p of ["diario", "semanal", "catorcenal", "quincenal", "mensual"] as const) {
+    for (const p of [
+      "diario",
+      "semanal",
+      "decenal",
+      "catorcenal",
+      "quincenal",
+      "mensual",
+    ] as const) {
       const tabla = obtenerTablaIsrAnexo8(p);
       expect(tabla).toHaveLength(11);
       expect(tabla[0]?.rango).toBe(1);
@@ -82,6 +89,10 @@ describe("validadorIsrNomina — motor paso a paso Anexo 8 RMF", () => {
     });
     expect(mapearPeriodicidadNomina("02")).toEqual({
       periodicidad: "semanal",
+      exacta: true,
+    });
+    expect(mapearPeriodicidadNomina("10")).toEqual({
+      periodicidad: "decenal",
       exacta: true,
     });
     expect(mapearPeriodicidadNomina("03")).toEqual({

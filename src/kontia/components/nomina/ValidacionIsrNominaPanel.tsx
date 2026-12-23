@@ -702,6 +702,7 @@ export function ValidacionIsrNominaPanel({
             <option value="todas">Todas las periodicidades</option>
             <option value="diario">Diario (1 día)</option>
             <option value="semanal">Semanal (7 días)</option>
+            <option value="decenal">Decenal (10 días)</option>
             <option value="catorcenal">Catorcenal (14 días)</option>
             <option value="quincenal">Quincenal (15 días)</option>
             <option value="mensual">Mensual</option>
@@ -1125,6 +1126,7 @@ export function ValidacionIsrNominaPanel({
             >
               <option value="diario">Diario (1 día)</option>
               <option value="semanal">Semanal (7 días)</option>
+              <option value="decenal">Decenal (10 días)</option>
               <option value="catorcenal">Catorcenal (14 días)</option>
               <option value="quincenal">Quincenal (15 días)</option>
               <option value="mensual">Mensual</option>

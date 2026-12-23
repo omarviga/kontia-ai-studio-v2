@@ -57,6 +57,75 @@ import {
   validarMetodoYForma,
   validarComplementoPago,
 } from './validacionPago';
+import {
+  DIAS_POR_PERIODICIDAD,
+  SECCION_ANEXO8_RMF,
+  SUBSIDIO_EMPLEO_2026,
+  TARIFAS_ISR_ANEXO8_2026,
+  TOLERANCIA_ISR_PESOS,
+  calcularDesgloseIsrAnexo8,
+  calcularIsrAnexo8,
+  calcularSubsidioEmpleo2026,
+  mapearPeriodicidadNomina,
+  obtenerTablaIsrAnexo8,
+  type CalculoSubsidioEmpleo,
+  type DesgloseIsrAnexo8,
+  type RenglonTarifaAnexo8,
+} from './validadorIsrNomina';
+import type { PeriodicidadNomina } from './simuladorNomina';
+
+export {
+  DIAS_POR_PERIODICIDAD,
+  SECCION_ANEXO8_RMF,
+  SUBSIDIO_EMPLEO_2026,
+  TARIFAS_ISR_ANEXO8_2026,
+  TOLERANCIA_ISR_PESOS,
+  calcularDesgloseIsrAnexo8,
+  calcularIsrAnexo8,
+  calcularSubsidioEmpleo2026,
+  mapearPeriodicidadNomina,
+  obtenerTablaIsrAnexo8,
+  type CalculoSubsidioEmpleo,
+  type DesgloseIsrAnexo8,
+  type PeriodicidadNomina,
+  type RenglonTarifaAnexo8,
+};
+
+/**
+ * Tablas de tarifas ISR 2026 (Anexo 8 RMF, DOF 28/12/2025) integradas al motor
+ * fiscal para los periodos solicitados: mensual (B.V), quincenal (B.IV) y
+ * decenal (B.III, 10 días). Reutiliza la fuente única de `validadorIsrNomina`.
+ */
+export const TARIFAS_ISR_MOTOR_FISCAL = {
+  mensual: TARIFAS_ISR_ANEXO8_2026.mensual,
+  quincenal: TARIFAS_ISR_ANEXO8_2026.quincenal,
+  decenal: TARIFAS_ISR_ANEXO8_2026.decenal,
+} as const;
+
+export type PeriodicidadMotorFiscal = keyof typeof TARIFAS_ISR_MOTOR_FISCAL;
+
+/**
+ * Calcula el ISR conforme al Anexo 8 RMF 2026 (mensual, quincenal, decenal y
+ * demás periodicidades soportadas) aplicando automáticamente el Subsidio para el
+ * Empleo basado en UMA 2026 (Decreto DOF 31/12/2025: enero transitorio 15.59%
+ * UMA 2025; feb–dic general 15.02% UMA 2026; tope mensual $11,492.66 MXN).
+ *
+ * Permite conciliar opcionalmente contra un `isrDeclarado` dentro de la
+ * tolerancia de redondeo (`TOLERANCIA_ISR_PESOS`).
+ */
+export function calcularIsrConSubsidioUma(params: {
+  baseGravada: number;
+  periodicidad: PeriodicidadNomina;
+  fechaPago?: string | null;
+  isrDeclarado?: number | null;
+}): DesgloseIsrAnexo8 {
+  return calcularDesgloseIsrAnexo8(
+    params.baseGravada,
+    params.periodicidad,
+    params.isrDeclarado,
+    params.fechaPago
+  );
+}
 
 export interface ResumenMotorFiscal {
   conceptos_evaluados: number;

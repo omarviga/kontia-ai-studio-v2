@@ -414,7 +414,7 @@ export function construirDefinicionPdfAuditoriaIsr(
       },
       ...bloqueAlertas,
       {
-        text: 'Tarifas aplicadas: Anexo 8 RMF 2026 (DOF 28/12/2025) — B.I Diaria (1 día), B.II Semanal (7 días), Catorcenal (14 días, B.II × 2), B.IV Quincenal (15 días) y B.V Mensual. Subsidio para el empleo: Decreto DOF 31/12/2025 (Ene transitorio 15.59% UMA $3,439.46; Feb–Dic 15.02% UMA $3,566.22; tope mensual $11,492.66 MXN). Documento informativo de revisión fiscal.',
+        text: 'Tarifas aplicadas: Anexo 8 RMF 2026 (DOF 28/12/2025) — B.I Diaria (1 día), B.II Semanal (7 días), B.III Decenal (10 días), Catorcenal (14 días, B.II × 2), B.IV Quincenal (15 días) y B.V Mensual. Subsidio para el empleo: Decreto DOF 31/12/2025 (Ene transitorio 15.59% UMA $3,439.46; Feb–Dic 15.02% UMA $3,566.22; tope mensual $11,492.66 MXN). Documento informativo de revisión fiscal.',
         fontSize: 6.2,
         color: COLOR_PDF.mutado,
         margin: [0, 12, 0, 0],
