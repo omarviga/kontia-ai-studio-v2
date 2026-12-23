@@ -26,6 +26,8 @@ import { Alert } from "@/kontia/components/ui/alert";
 import { Button } from "@/kontia/components/ui/button";
 import { LoadingState } from "@/kontia/components/ui/loading";
 import { PreValidadorDiotAnexo24Panel } from "@/kontia/components/contabilidad/PreValidadorDiotAnexo24Panel";
+import { ComparacionCruzadaIvaIsrPanel } from "@/kontia/components/obligaciones/ComparacionCruzadaIvaIsrPanel";
+import type { ResumenComparacionCruzada } from "@/kontia/services/comparacionCruzadaIvaIsrService";
 
 const MESES = [
   "Enero",
@@ -75,6 +77,8 @@ export default function PaqueteMensualPage() {
   const [numTramite, setNumTramite] = useState("");
   const [fechaModificacion, setFechaModificacion] = useState("");
   const [paquete, setPaquete] = useState<PaqueteMensual | null>(null);
+  const [conciliacionCruzada, setConciliacionCruzada] =
+    useState<ResumenComparacionCruzada | null>(null);
   const [cargando, setCargando] = useState(true);
   const [descargandoZip, setDescargandoZip] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -150,7 +154,7 @@ export default function PaqueteMensualPage() {
     setAvisoDescarga(null);
     setDescargandoZip(true);
     try {
-      const resultado = await construirPaqueteMensualZip(paquete);
+      const resultado = await construirPaqueteMensualZip(paquete, { conciliacionCruzada });
       descargarArchivoCliente(resultado.nombreZip, resultado.bytes, "application/zip");
       setAvisoDescarga(
         `Descargado ${resultado.nombreZip} (${resultado.manifiesto.archivos.length} archivo(s) + MANIFIESTO.json).`,
@@ -489,6 +493,18 @@ export default function PaqueteMensualPage() {
               El estado completo de IMSS/SUA/IDSE vive en su módulo; este paquete solo lo enlaza.
             </p>
           </section>
+
+          {activeOrganization?.id && (
+            <ComparacionCruzadaIvaIsrPanel
+              organizationId={activeOrganization.id}
+              legalEntityId={activeLegalEntityId}
+              rfcEntidad={paquete.encabezado.rfc}
+              empresaNombre={paquete.encabezado.nombre}
+              periodo={`${anio}-${String(mes).padStart(2, "0")}`}
+              obligaciones={paquete.obligaciones.rows}
+              onResumenCargado={setConciliacionCruzada}
+            />
+          )}
 
           {activeOrganization?.id && (
             <PreValidadorDiotAnexo24Panel
