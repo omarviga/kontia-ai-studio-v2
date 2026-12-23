@@ -193,7 +193,7 @@ export default function App() {
               <Route path="/inicio/configuracion-sat" element={<SatSetupPage/>}/>
               <Route element={<SatOnboardingGate/>}>
               <Route element={<AppShell />}>
-                <Route path="/" element={<OperationGuidePage />} />
+                <Route path="/" element={<TableroHubPage />} />
                 <Route path="/tablero" element={<TableroHubPage />} />
                 <Route path="/asistente" element={<AsistentePage />} />
                 <Route path="/inicio/operacion" element={<OperationGuidePage/>}/>
