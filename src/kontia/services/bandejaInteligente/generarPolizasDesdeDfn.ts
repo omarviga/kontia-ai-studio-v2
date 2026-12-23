@@ -373,10 +373,10 @@ export async function generarPolizasBorradorDesdeDfns(
           .eq("draft_id", String(draftRes.data.id));
         if (Array.isArray(entRows) && entRows.length > 0) {
           draftEntries = entRows.map((r: Record<string, unknown>) => ({
-            account_number: String(r.account_number ?? ""),
-            account_name: r.account_name ? String(r.account_name) : null,
-            debit: Number(r.debit ?? 0),
-            credit: Number(r.credit ?? 0),
+            account_number: String(r["account_number"] ?? ""),
+            account_name: r["account_name"] ? String(r["account_name"]) : null,
+            debit: Number(r["debit"] ?? 0),
+            credit: Number(r["credit"] ?? 0),
           }));
         }
       }
@@ -397,7 +397,7 @@ export async function generarPolizasBorradorDesdeDfns(
           receiverRfc: String(receptor?.rfc ?? ""),
           receiverName: String(receptor?.business_name ?? ""),
           entityRfc: opts.entityRfc,
-          draftEntries,
+          ...(draftEntries !== undefined ? { draftEntries } : {}),
         },
         catalogo,
       );

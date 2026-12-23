@@ -10,7 +10,7 @@ function normalizarError(raw: string): { clave: string; mensaje: string; sqlHint
   const msg = raw.trim() || "Sin detalle";
 
   const tablaFaltante = msg.match(/Could not find the table '([^']+)' in the schema cache/i);
-  if (tablaFaltante) {
+  if (tablaFaltante?.[1]) {
     const tabla = tablaFaltante[1];
     const esDfn =
       /fiscal_document|workflow_events|sat_metadata|deductibility|accounting_policy|document_complement|document_attachment|cfdi_ingestion_jobs/i.test(
@@ -28,8 +28,9 @@ function normalizarError(raw: string): { clave: string; mensaje: string; sqlHint
   const columnaFaltante = msg.match(
     /Could not find the '([^']+)' column of '([^']+)' in the schema cache/i,
   );
-  if (columnaFaltante) {
-    const [, col, tabla] = columnaFaltante;
+  if (columnaFaltante?.[1] && columnaFaltante[2]) {
+    const col = columnaFaltante[1];
+    const tabla = columnaFaltante[2];
     const esConcepto = tabla.toLowerCase().includes("cfdi_conceptos");
     return {
       clave: `missing-col:${tabla}.${col}`,
@@ -68,7 +69,7 @@ export function agruparErroresImportacion(
         clave: norm.clave,
         mensaje: norm.mensaje,
         cantidad: 1,
-        sqlHint: norm.sqlHint,
+        ...(norm.sqlHint !== undefined ? { sqlHint: norm.sqlHint } : {}),
         archivosEjemplo: [item.name],
       });
     }

@@ -12,11 +12,13 @@ import {
   ChevronDown,
   ChevronUp,
   Download,
+  FileDown,
   Info,
   RefreshCw,
   Search,
   ShieldAlert,
 } from 'lucide-react';
+import { descargarAuditoriaIsrPdf } from '@/kontia/services/auditoriaIsrPdfService';
 import {
   cargarRecibosNominaPorPeriodo,
   esReciboNominaCancelado,
@@ -40,6 +42,8 @@ const dinero = (n: number) =>
 export interface ValidacionIsrNominaPanelProps {
   organizationId?: string | null;
   legalEntityId?: string | null;
+  empresaNombre?: string | null;
+  empresaRfc?: string | null;
 }
 
 const ETIQUETA_CATEGORIA_DEDUCCION: Record<'ISR' | 'IMSS' | 'INFONAVIT' | 'OTRO', string> = {
@@ -123,10 +127,12 @@ function exportarAuditoriaCsv(detalles: ResultadoValidacionIsrItem[]): void {
     'BaseGravada',
     'Exento',
     'ISRDeclarado',
-    'ISREsperadoAnexo8',
+    'ISRBrutoAnexo8',
+    'SubsidioUMA2026',
+    'ISRNetoEsperado',
     'DiferenciaISR',
-    'SubsidioEmpleo',
-    'ISRNetoTrasSubsidio',
+    'SubsidioEmpleoCFDI',
+    'ISRNetoTrasSubsidioCFDI',
     'IMSSObrero',
     'INFONAVIT',
     'OtrasDeducciones',
@@ -149,6 +155,8 @@ function exportarAuditoriaCsv(detalles: ResultadoValidacionIsrItem[]): void {
     item.exento,
     item.isrDeclarado,
     item.isrEsperado,
+    item.subsidioEsperado,
+    item.isrNetoEsperado,
     item.diferencia,
     item.subsidioEmpleo,
     item.isrNetoTrasSubsidio,
@@ -181,11 +189,14 @@ function exportarAuditoriaCsv(detalles: ResultadoValidacionIsrItem[]): void {
 export function ValidacionIsrNominaPanel({
   organizationId = null,
   legalEntityId = null,
+  empresaNombre = null,
+  empresaRfc = null,
 }: ValidacionIsrNominaPanelProps) {
   const [recibosCfdi, setRecibosCfdi] = useState<ReciboParaValidacionIsr[]>([]);
   const [manuales, setManuales] = useState<ReciboParaValidacionIsr[]>([]);
   const [descartadosIds, setDescartadosIds] = useState<Set<string>>(() => new Set());
   const [cargando, setCargando] = useState(false);
+  const [exportandoPdf, setExportandoPdf] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [truncado, setTruncado] = useState(false);
   const [totalServidor, setTotalServidor] = useState<number | null>(null);
@@ -315,6 +326,39 @@ export function ValidacionIsrNominaPanel({
     });
   }, [reporte.detalles, filtroEstado, filtroPeriodicidad, busqueda]);
 
+  const exportarPdf = async () => {
+    if (detallesFiltrados.length === 0) return;
+    setExportandoPdf(true);
+    setError(null);
+    try {
+      const idsFiltrados = new Set(detallesFiltrados.map((d) => d.id));
+      const reporteFiltrado = validarRetencionesIsrNomina(
+        recibosEvaluables.filter((r) => idsFiltrados.has(r.id)),
+      );
+      const periodoFiltro =
+        desde && hasta
+          ? `${desde} a ${hasta}`
+          : desde
+            ? `Desde ${desde}`
+            : hasta
+              ? `Hasta ${hasta}`
+              : null;
+      await descargarAuditoriaIsrPdf(reporteFiltrado, {
+        empresaNombre,
+        empresaRfc,
+        periodoFiltro,
+      });
+    } catch (e) {
+      setError(
+        e instanceof Error
+          ? e.message
+          : 'No se pudo generar el reporte PDF de auditoría ISR.',
+      );
+    } finally {
+      setExportandoPdf(false);
+    }
+  };
+
   const agregarRecibo = (e: React.FormEvent) => {
     e.preventDefault();
     if (!nuevoNombre.trim()) return;
@@ -403,6 +447,15 @@ export function ValidacionIsrNominaPanel({
             </button>
             <button
               type="button"
+              onClick={() => void exportarPdf()}
+              disabled={detallesFiltrados.length === 0 || exportandoPdf}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs bg-primary text-on-primary font-medium rounded-xl hover:opacity-90 transition-opacity disabled:opacity-50"
+            >
+              <FileDown size={13} aria-hidden="true" />
+              {exportandoPdf ? 'Generando PDF…' : 'Exportar PDF'}
+            </button>
+            <button
+              type="button"
               onClick={() => exportarAuditoriaCsv(detallesFiltrados)}
               disabled={detallesFiltrados.length === 0}
               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs border border-outline-variant bg-surface hover:bg-surface-container text-on-surface font-medium rounded-xl transition-colors disabled:opacity-50"
@@ -465,7 +518,7 @@ export function ValidacionIsrNominaPanel({
               {reporte.totalConDiferencia}
             </p>
             <p className="text-[11px] text-amber-800/80 mt-0.5 tabular-nums">
-              Esperado: {dinero(reporte.sumaIsrEsperado)}
+              Neto esp.: {dinero(reporte.sumaIsrNetoEsperado)}
             </p>
           </div>
           <div className="bg-primary/10 p-4 rounded-xl border border-primary/20">
@@ -501,6 +554,9 @@ export function ValidacionIsrNominaPanel({
             </p>
             <p className="text-sm font-bold text-on-surface tabular-nums mt-0.5">
               {dinero(reporte.sumaSubsidioEmpleo)}
+            </p>
+            <p className="text-[10px] text-primary tabular-nums mt-0.5">
+              UMA 2026: {dinero(reporte.sumaSubsidioEsperado)}
             </p>
           </div>
           <div className="rounded-lg bg-surface p-3 border border-outline-variant/60">
@@ -644,8 +700,10 @@ export function ValidacionIsrNominaPanel({
             className="px-3 py-2 text-xs bg-surface rounded-xl border border-outline-variant text-on-surface"
           >
             <option value="todas">Todas las periodicidades</option>
-            <option value="semanal">Semanal</option>
-            <option value="quincenal">Quincenal</option>
+            <option value="diario">Diario (1 día)</option>
+            <option value="semanal">Semanal (7 días)</option>
+            <option value="catorcenal">Catorcenal (14 días)</option>
+            <option value="quincenal">Quincenal (15 días)</option>
             <option value="mensual">Mensual</option>
             <option value="no_estandar">No estándar (aproximada)</option>
           </select>
@@ -659,7 +717,7 @@ export function ValidacionIsrNominaPanel({
                 <th className="py-3 px-3">Periodicidad</th>
                 <th className="py-3 px-3 text-right">Base Gravada</th>
                 <th className="py-3 px-3 text-right">ISR Declarado</th>
-                <th className="py-3 px-3 text-right">ISR Esperado</th>
+                <th className="py-3 px-3 text-right">ISR Neto RMF</th>
                 <th className="py-3 px-3 text-right">Diferencia</th>
                 <th className="py-3 px-3 text-right">Deducciones</th>
                 <th className="py-3 px-3 text-center">Estado RMF</th>
@@ -764,7 +822,12 @@ export function ValidacionIsrNominaPanel({
                           )}
                         </td>
                         <td className="py-3 px-3 text-right font-mono text-xs font-semibold text-on-surface tabular-nums">
-                          {dinero(item.isrEsperado)}
+                          <div>{dinero(item.isrNetoEsperado)}</div>
+                          {item.subsidioEsperado > 0 && (
+                            <p className="text-[10px] font-normal text-primary">
+                              Bruto {dinero(item.isrEsperado)} − Sub. {dinero(item.subsidioEsperado)}
+                            </p>
+                          )}
                         </td>
                         <td
                           className={`py-3 px-3 text-right font-mono text-xs font-medium tabular-nums ${
@@ -869,6 +932,7 @@ export function ValidacionIsrNominaPanel({
                                   item.baseGravada,
                                   item.periodicidad,
                                   item.isrDeclarado,
+                                  item.fechaPago,
                                 )}
                                 titulo={`Auditoría paso a paso · ${item.nombre}`}
                                 subtitulo={`${item.uuid ? `UUID: ${item.uuid}` : item.id} · Periodicidad ${item.periodicidad}`}
@@ -1005,9 +1069,9 @@ export function ValidacionIsrNominaPanel({
           </table>
         </div>
         <p className="text-xs text-on-surface-variant">
-          * Cálculo basado en las tarifas del Anexo 8 de la RMF vigentes para el ejercicio 2026
-          (límites inferiores, cuotas fijas y porcentajes sobre el excedente). Los CFDIs cancelados
-          se excluyen de los totales por defecto.
+          * Cálculo basado en las tarifas del Anexo 8 RMF 2026 y el Decreto de Subsidio para el
+          Empleo 2026 (DOF 31/12/2025: 15.59% UMA en enero, 15.02% UMA de febrero a diciembre, tope
+          mensual de $11,492.66 MXN). Los CFDIs cancelados se excluyen de los totales por defecto.
         </p>
       </div>
 
@@ -1059,8 +1123,10 @@ export function ValidacionIsrNominaPanel({
               onChange={(e) => setNuevaPeriodicidad(e.target.value as PeriodicidadNomina)}
               className="px-3 py-2 text-sm bg-surface rounded-xl border border-outline-variant focus:outline-none focus:ring-2 focus:ring-primary"
             >
-              <option value="semanal">Semanal</option>
-              <option value="quincenal">Quincenal</option>
+              <option value="diario">Diario (1 día)</option>
+              <option value="semanal">Semanal (7 días)</option>
+              <option value="catorcenal">Catorcenal (14 días)</option>
+              <option value="quincenal">Quincenal (15 días)</option>
               <option value="mensual">Mensual</option>
             </select>
             <input

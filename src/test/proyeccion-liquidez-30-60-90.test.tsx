@@ -57,10 +57,7 @@ describe("calcularProyeccionLiquidez30_60_90 — motor analítico", () => {
         2,
       );
       expect(h90.saldoFinal).toBeCloseTo(
-        res.saldoInicial +
-          h90.entradasAcumuladas -
-          h90.salidasAcumuladas -
-          h90.recurrenteAcumulado,
+        res.saldoInicial + h90.entradasAcumuladas - h90.salidasAcumuladas - h90.recurrenteAcumulado,
         2,
       );
 

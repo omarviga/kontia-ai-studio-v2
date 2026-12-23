@@ -123,7 +123,7 @@ export function DesgloseAuditoriaIsrCard({
       )}
 
       {/* Resumen comparativo */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+      <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
         <div className="rounded-md bg-surface-container-low p-2 border border-outline-variant/60">
           <p className="font-label-xs text-on-surface-variant">Base gravada</p>
           <p className="font-label-sm font-semibold tabular-nums mt-0.5">
@@ -131,9 +131,20 @@ export function DesgloseAuditoriaIsrCard({
           </p>
         </div>
         <div className="rounded-md bg-surface-container-low p-2 border border-outline-variant/60">
-          <p className="font-label-xs text-on-surface-variant">ISR Anexo 8</p>
+          <p className="font-label-xs text-on-surface-variant">ISR bruto</p>
           <p className="font-label-sm font-semibold tabular-nums mt-0.5">
             {dinero(desglose.isrEsperado)}
+          </p>
+          {desglose.subsidio.subsidioAplicable > 0 && (
+            <p className="text-[10px] text-primary tabular-nums">
+              Sub. −{dinero(desglose.subsidio.subsidioAplicable)}
+            </p>
+          )}
+        </div>
+        <div className="rounded-md bg-surface-container-low p-2 border border-outline-variant/60">
+          <p className="font-label-xs text-on-surface-variant">ISR neto RMF</p>
+          <p className="font-label-sm font-semibold tabular-nums mt-0.5">
+            {dinero(desglose.isrNetoEsperado)}
           </p>
         </div>
         <div className="rounded-md bg-surface-container-low p-2 border border-outline-variant/60">
@@ -277,7 +288,12 @@ export interface AuditoriaIsrPasoAPasoPanelProps {
 function convertirAReciboAuditable(r: ReciboNominaExportable): ReciboAuditable {
   const { periodicidad, exacta } = mapearPeriodicidadNomina(r.periodicidad);
   const baseGravada = r.gravado > 0 ? r.gravado : r.percepciones;
-  const desglose = calcularDesgloseIsrAnexo8(baseGravada, periodicidad, r.isrRetenido);
+  const desglose = calcularDesgloseIsrAnexo8(
+    baseGravada,
+    periodicidad,
+    r.isrRetenido,
+    r.fechaPago,
+  );
   return {
     id: r.id,
     uuid: r.uuid,
@@ -314,6 +330,7 @@ export function AuditoriaIsrPasoAPasoPanel({
   const [manualBase, setManualBase] = useState('8500');
   const [manualPeriodicidad, setManualPeriodicidad] = useState<PeriodicidadNomina>('quincenal');
   const [manualDeclarado, setManualDeclarado] = useState('850');
+  const [manualFechaPago, setManualFechaPago] = useState('2026-06-15');
 
   const rangoInvalido = Boolean(fechaDesde && fechaHasta && fechaDesde > fechaHasta);
 
@@ -359,11 +376,13 @@ export function AuditoriaIsrPasoAPasoPanel({
     let conDiferencia = 0;
     let sumaDeclarado = 0;
     let sumaEsperado = 0;
+    let sumaSubsidio = 0;
     for (const a of auditables) {
       if (a.desglose.estado === 'correcto') correctos++;
       else conDiferencia++;
       sumaDeclarado += a.isrDeclarado;
-      sumaEsperado += a.desglose.isrEsperado;
+      sumaEsperado += a.desglose.isrNetoEsperado;
+      sumaSubsidio += a.desglose.subsidio.subsidioAplicable;
     }
     return {
       total: auditables.length,
@@ -371,6 +390,7 @@ export function AuditoriaIsrPasoAPasoPanel({
       conDiferencia,
       sumaDeclarado,
       sumaEsperado,
+      sumaSubsidio: Math.round(sumaSubsidio * 100) / 100,
       diferenciaNeta: Math.round((sumaDeclarado - sumaEsperado) * 100) / 100,
     };
   }, [auditables]);
@@ -402,8 +422,9 @@ export function AuditoriaIsrPasoAPasoPanel({
       Number.isFinite(base) ? base : 0,
       manualPeriodicidad,
       declarado !== null && Number.isFinite(declarado) ? declarado : null,
+      manualFechaPago || null,
     );
-  }, [manualBase, manualPeriodicidad, manualDeclarado]);
+  }, [manualBase, manualPeriodicidad, manualDeclarado, manualFechaPago]);
 
   return (
     <section
@@ -474,7 +495,7 @@ export function AuditoriaIsrPasoAPasoPanel({
 
       {modo === 'manual' ? (
         <div className="space-y-3">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 rounded-lg border border-outline-variant bg-surface-container-lowest p-3">
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 rounded-lg border border-outline-variant bg-surface-container-lowest p-3">
             <label className="flex flex-col gap-1">
               <span className="font-label-xs text-on-surface-variant">Base gravada (MXN)</span>
               <input
@@ -495,8 +516,10 @@ export function AuditoriaIsrPasoAPasoPanel({
                 onChange={(e) => setManualPeriodicidad(e.target.value as PeriodicidadNomina)}
                 className="px-2.5 py-1.5 rounded-lg border border-outline-variant bg-surface font-label-xs"
               >
-                <option value="semanal">Semanal</option>
-                <option value="quincenal">Quincenal</option>
+                <option value="diario">Diario (1 día)</option>
+                <option value="semanal">Semanal (7 días)</option>
+                <option value="catorcenal">Catorcenal (14 días)</option>
+                <option value="quincenal">Quincenal (15 días)</option>
                 <option value="mensual">Mensual</option>
               </select>
             </label>
@@ -511,6 +534,18 @@ export function AuditoriaIsrPasoAPasoPanel({
                 aria-label="ISR declarado para auditoría manual"
                 value={manualDeclarado}
                 onChange={(e) => setManualDeclarado(e.target.value)}
+                className="px-2.5 py-1.5 rounded-lg border border-outline-variant bg-surface font-label-xs tabular-nums"
+              />
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className="font-label-xs text-on-surface-variant">
+                Fecha de pago (UMA Subsidio)
+              </span>
+              <input
+                type="date"
+                aria-label="Fecha de pago para auditoría manual"
+                value={manualFechaPago}
+                onChange={(e) => setManualFechaPago(e.target.value)}
                 className="px-2.5 py-1.5 rounded-lg border border-outline-variant bg-surface font-label-xs tabular-nums"
               />
             </label>
@@ -549,10 +584,15 @@ export function AuditoriaIsrPasoAPasoPanel({
               </p>
             </div>
             <div className="rounded-lg border border-outline-variant bg-surface-container-lowest p-2.5">
-              <p className="font-label-xs text-on-surface-variant">ISR Anexo 8</p>
+              <p className="font-label-xs text-on-surface-variant">ISR neto RMF</p>
               <p className="font-label-sm font-bold tabular-nums mt-0.5">
                 {dinero(resumen.sumaEsperado)}
               </p>
+              {resumen.sumaSubsidio > 0 && (
+                <p className="text-[10px] text-primary tabular-nums">
+                  Sub. UMA −{dinero(resumen.sumaSubsidio)}
+                </p>
+              )}
             </div>
             <div className="rounded-lg border border-outline-variant bg-surface-container-lowest p-2.5">
               <p className="font-label-xs text-on-surface-variant">Diferencia neta</p>
@@ -693,7 +733,7 @@ export function AuditoriaIsrPasoAPasoPanel({
                         </div>
                         <p className="mt-1 text-[11px] text-on-surface-variant tabular-nums">
                           Base {dinero(item.baseGravada)} · Decl. {dinero(item.isrDeclarado)} ·
-                          RMF {dinero(item.desglose.isrEsperado)}
+                          Neto RMF {dinero(item.desglose.isrNetoEsperado)}
                         </p>
                       </button>
                     );

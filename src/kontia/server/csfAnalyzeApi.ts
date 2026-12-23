@@ -404,10 +404,11 @@ function normalizarResultadoAi(
     }
   }
 
+  const resumenIa = normalizarTexto(raw.resumenIa);
   return {
-    archivo: fileName,
+    ...(fileName ? { archivo: fileName } : {}),
     origen: "ai",
-    resumenIa: normalizarTexto(raw.resumenIa) || undefined,
+    ...(resumenIa ? { resumenIa } : {}),
     modeloIa: CSF_AI_MODEL,
     rfc: rfcLimpio,
     idCif: normalizarTexto(raw.idCif).replace(/\D/g, ""),
@@ -670,34 +671,28 @@ export async function manejarPeticionAnalisisCsf(
 
   const ai = deps.createClientFn ? deps.createClientFn() : createGeminiClient();
 
-  let interaction: { output_text?: string };
+  let interaction: { output_text?: string | undefined };
+  const interactionPayload = {
+    model: CSF_AI_MODEL,
+    system_instruction: SYSTEM_INSTRUCTION,
+    input: inputBlocks,
+    store: false,
+    response_format: {
+      type: "text" as const,
+      mime_type: "application/json",
+      schema: CSF_RESPONSE_JSON_SCHEMA,
+    },
+  };
+  const createInteraction = ai.interactions.create.bind(ai.interactions) as (
+    req: Record<string, unknown>,
+  ) => Promise<{ output_text?: string | undefined }>;
   try {
-    interaction = await ai.interactions.create({
-      model: CSF_AI_MODEL,
-      system_instruction: SYSTEM_INSTRUCTION,
-      input: inputBlocks,
-      store: false,
-      response_format: {
-        type: "text",
-        mime_type: "application/json",
-        schema: CSF_RESPONSE_JSON_SCHEMA,
-      },
-    });
+    interaction = await createInteraction(interactionPayload);
   } catch (firstErr) {
     if (esErrorTransitorio(firstErr)) {
       await new Promise((r) => setTimeout(r, 450));
       try {
-        interaction = await ai.interactions.create({
-          model: CSF_AI_MODEL,
-          system_instruction: SYSTEM_INSTRUCTION,
-          input: inputBlocks,
-          store: false,
-          response_format: {
-            type: "text",
-            mime_type: "application/json",
-            schema: CSF_RESPONSE_JSON_SCHEMA,
-          },
-        });
+        interaction = await createInteraction(interactionPayload);
       } catch (retryErr) {
         const mapped = mapearErrorGemini(retryErr);
         return responderJson(mapped.status, { error: mapped.message });
