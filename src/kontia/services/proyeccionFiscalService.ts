@@ -45,6 +45,8 @@ export function proyectarAlCierre(entrada: {
   isrCorteCentavos: number;
   diasTranscurridos: number;
   diasMes: number;
+  /** Saldo a favor de IVA del mes anterior: se descuenta una sola vez, no se multiplica por el factor. */
+  saldoAFavorAnteriorCentavos?: number;
 }): ProyeccionAlCierre {
   const diasMes = Number.isInteger(entrada.diasMes) && entrada.diasMes >= 28 && entrada.diasMes <= 31
     ? entrada.diasMes
@@ -54,14 +56,17 @@ export function proyectarAlCierre(entrada: {
     Math.max(1, Math.floor(Number(entrada.diasTranscurridos) || 1))
   );
   const factor = diasMes / diasTranscurridos;
+  const saldoFavorAnterior = Math.max(0, redondear(entrada.saldoAFavorAnteriorCentavos ?? 0));
+  const flujoIvaMes = redondear(entrada.ivaCorteCentavos) + saldoFavorAnterior;
+  const ivaProyectadoCentavos = redondear(flujoIvaMes * factor) - saldoFavorAnterior;
   const advertencias: string[] = [
     'Proyección lineal con el ritmo del corte: no sustituye el cálculo del motor al mes completo ni la declaración.',
   ];
   if (diasTranscurridos < 5) {
     advertencias.push('Muy pocos días transcurridos: la proyección es inestable y puede moverse mucho con la siguiente factura.');
   }
-  if (entrada.ivaCorteCentavos < 0) {
-    advertencias.push('El IVA al corte es saldo a favor; la proyección conserva el signo y no representa un pago.');
+  if (ivaProyectadoCentavos < 0 || entrada.ivaCorteCentavos < 0) {
+    advertencias.push('El IVA al corte o proyectado refleja saldo a favor; la proyección conserva el signo y no representa un pago.');
   }
   if (entrada.isrCorteCentavos === 0) {
     advertencias.push('El ISR al corte es cero: puede faltar el coeficiente del ejercicio anterior o los ingresos del período.');
@@ -72,7 +77,7 @@ export function proyectarAlCierre(entrada: {
     factor: Math.round(factor * 1000) / 1000,
     ivaCorteCentavos: redondear(entrada.ivaCorteCentavos),
     isrCorteCentavos: redondear(entrada.isrCorteCentavos),
-    ivaProyectadoCentavos: redondear(entrada.ivaCorteCentavos * factor),
+    ivaProyectadoCentavos,
     isrProyectadoCentavos: redondear(entrada.isrCorteCentavos * factor),
     advertencias,
   };
@@ -135,6 +140,7 @@ export async function cargarProyeccionFiscal(entrada: {
     isrCorteCentavos: isr.isrCentavos,
     diasTranscurridos,
     diasMes,
+    saldoAFavorAnteriorCentavos: saldoAFavorAnterior,
   });
 
   return {

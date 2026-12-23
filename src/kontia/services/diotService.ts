@@ -86,7 +86,7 @@ export interface CfdiParaDiot {
   emisorRfc: string;
   emisorNombre: string;
   subtotal: number;
-  /** Descuento del CFDI: la base bruta es subtotal + descuento (el IVA se calcula sobre el bruto). */
+  /** Descuento del CFDI (Anexo 20): se RESTA del subtotal para obtener la base gravable neta. */
   descuento?: number;
   /** IEPS trasladado: se suma a la base del IVA (base16 = subtotal + IEPS cuando aplica). */
   ieps?: number;
@@ -173,7 +173,7 @@ export function entero(n: number): number {
   const valor = Number.isFinite(n) ? n : 0;
   const truncado = Math.trunc(valor);
   const fraccion = Math.abs(valor - truncado);
-  return fraccion <= 0.5 ? truncado : truncado + Math.sign(valor);
+  return fraccion <= 0.5 + 1e-9 ? truncado : truncado + Math.sign(valor);
 }
 
 /** Clasifica la tasa de un CFDI a partir de su IVA y su subtotal. */
@@ -265,7 +265,10 @@ export function construirDiot(
       continue;
     }
 
-    const clasificacion = clasificarTasa(cfdi.subtotal, cfdi.iva);
+    const subtotalNeto = Math.max(0, cfdi.subtotal - (cfdi.descuento ?? 0));
+    const tieneIvaBase = cfdi.ivaBase != null && cfdi.ivaBase > 0;
+    const baseParaTasa = tieneIvaBase ? cfdi.ivaBase! : subtotalNeto + (cfdi.ieps ?? 0);
+    const clasificacion = clasificarTasa(baseParaTasa, cfdi.iva);
     if (clasificacion.advertencia) acumulado.avisos.add(clasificacion.advertencia);
     const signo = cfdi.tipo === 'E' ? -1 : 1;
 
@@ -284,12 +287,19 @@ export function construirDiot(
     }
 
     if (clasificacion.tipo === '16') {
-      acumulado.base16 += signo * Math.max(0, cfdi.ivaBase != null ? cfdi.ivaBase : cfdi.subtotal + (cfdi.descuento ?? 0) + (cfdi.ieps ?? 0));
+      const baseGravada = Math.max(0, tieneIvaBase ? cfdi.ivaBase! : subtotalNeto + (cfdi.ieps ?? 0));
+      acumulado.base16 += signo * baseGravada;
       acumulado.iva16 += signo * Math.max(0, cfdi.iva);
+      if (tieneIvaBase && subtotalNeto > cfdi.ivaBase! + 0.01) {
+        acumulado.base0 += signo * (subtotalNeto - cfdi.ivaBase!);
+        acumulado.avisos.add(
+          'CFDI de tasa mixta: el remanente fuera de la base 16 % se clasificó como 0 %; verifica si corresponde a exento.'
+        );
+      }
     } else if (clasificacion.tipo === '0') {
-      acumulado.base0 += signo * Math.max(0, cfdi.subtotal + (cfdi.descuento ?? 0));
+      acumulado.base0 += signo * subtotalNeto;
     } else {
-      acumulado.noClasificada += signo * Math.max(0, cfdi.subtotal + (cfdi.descuento ?? 0));
+      acumulado.noClasificada += signo * subtotalNeto;
     }
     const esPpd = String(cfdi.metodoPago ?? '').trim().toUpperCase() === 'PPD';
     if (esPpd) {
