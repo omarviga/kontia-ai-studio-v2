@@ -115,6 +115,10 @@ export default {
           await import("./kontia/server/satContribuyenteApi");
         return await manejarPeticionVerificacionSat(request);
       }
+      if (url.pathname === "/api/csf/analyze") {
+        const { manejarPeticionAnalisisCsf } = await import("./kontia/server/csfAnalyzeApi");
+        return await manejarPeticionAnalisisCsf(request);
+      }
       if (url.pathname.startsWith("/api/sat/69b-scheduler/")) {
         const { manejarPeticionProgramador69b } = await import("./kontia/server/sat69bScheduler");
         return await manejarPeticionProgramador69b(request);

@@ -25,6 +25,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth } from '@/kontia/contexts/AuthContext';
 import { cargarEmpresasYActiva } from '@/kontia/hooks/useActiveEntity';
 import { NominaTabs } from '../components/nomina/NominaTabs';
+import { NominaSuaBatchExport } from '../components/nomina/NominaSuaBatchExport';
+import { NominaRecibosExportPanel } from '../components/nomina/NominaRecibosExportPanel';
+import { NominaXmlImportPanel } from '../components/nomina/NominaXmlImportPanel';
+import { AuditoriaIsrPasoAPasoPanel } from '../components/nomina/AuditoriaIsrPasoAPasoPanel';
 import {
   buscarCobertura,
   conciliarDispersion,
@@ -74,10 +78,13 @@ const ETIQUETA_ESTADO: Record<string, string> = {
 };
 
 export function NominaPage() {
-  const { activeOrganization } = useAuth();
+  const { activeOrganization, user } = useAuth();
   const fileRef = useRef<HTMLInputElement>(null);
+  const [xmlImportVersion, setXmlImportVersion] = useState(0);
 
   const [legalEntityId, setLegalEntityId] = useState<string | null>(null);
+  const [empresaNombre, setEmpresaNombre] = useState<string | null>(null);
+  const [empresaRfc, setEmpresaRfc] = useState<string | null>(null);
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
@@ -125,8 +132,11 @@ export function NominaPage() {
     setCargando(true);
     setError(null);
     try {
-      const { activa: entidad } = await cargarEmpresasYActiva(orgId);
+      const { entities, activa: entidad } = await cargarEmpresasYActiva(orgId);
       setLegalEntityId(entidad);
+      const ent = entities.find((e) => e.id === entidad) ?? null;
+      setEmpresaNombre(ent?.legal_name ?? null);
+      setEmpresaRfc(ent?.rfc ?? null);
       if (!entidad) {
         setMovimientos([]);
         setDispersiones([]);
@@ -527,6 +537,46 @@ export function NominaPage() {
           ))}
         </div>
       </section>
+
+      {/* Importación masiva de recibos XML de nómina con deduplicación estricta */}
+      <div className="mt-6">
+        <NominaXmlImportPanel
+          organizationId={orgId}
+          legalEntityId={legalEntityId}
+          empresaRfc={empresaRfc}
+          userId={user?.id ?? null}
+          onImportado={() => {
+            setXmlImportVersion((v) => v + 1);
+            void cargar();
+          }}
+        />
+      </div>
+
+      {/* Exportación directa de recibos de nómina por periodo (PDF y Excel) */}
+      <div className="mt-6">
+        <NominaRecibosExportPanel
+          organizationId={orgId}
+          legalEntityId={legalEntityId}
+          empresaNombre={empresaNombre}
+          empresaRfc={empresaRfc}
+          dispersiones={dispersiones}
+          refreshKey={xmlImportVersion}
+        />
+      </div>
+
+      {/* Auditoría paso a paso de retenciones ISR frente al Anexo 8 de la RMF */}
+      <div className="mt-6">
+        <AuditoriaIsrPasoAPasoPanel
+          organizationId={orgId}
+          legalEntityId={legalEntityId}
+          refreshKey={xmlImportVersion}
+        />
+      </div>
+
+      {/* Exportación Batch SUA y Dispersión */}
+      <div className="mt-6">
+        <NominaSuaBatchExport legalEntityId={legalEntityId} />
+      </div>
 
       {/* Importar */}
       <section className="mt-6 rounded-xl border border-outline-variant p-space-md">

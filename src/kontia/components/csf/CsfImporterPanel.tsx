@@ -5,6 +5,7 @@ import {
   FileText,
   RefreshCw,
   ShieldCheck,
+  Sparkles,
   UploadCloud,
 } from "lucide-react";
 import { useAuth } from "@/kontia/contexts/AuthContext";
@@ -12,6 +13,10 @@ import { Button } from "@/kontia/components/ui/button";
 import { Badge } from "@/kontia/components/ui/badge";
 import { descargarCsv } from "@/kontia/lib/csvExport";
 import { extraerCsfDeArchivo, type CsfExtraida } from "@/kontia/services/csf/csfParser";
+import {
+  analizarCsfConIaArchivo,
+  analizarCsfConIaTexto,
+} from "@/kontia/services/csf/csfAiService";
 import {
   detectarRolCsf,
   extraerPdfsDeZip,
@@ -25,8 +30,10 @@ import {
 interface ItemCsf {
   id: string;
   archivo: string;
+  fileRef?: File;
   csf?: CsfExtraida;
   error?: string;
+  errorMotor?: "ia" | "local";
   rolDetectado?: DestinoCsf | "nuevo";
   destino: DestinoCsf;
   sincronizarRegimenes: boolean;
@@ -79,6 +86,9 @@ export function CsfImporterPanel({
   );
   const [items, setItems] = useState<ItemCsf[]>([]);
   const [errorGlobal, setErrorGlobal] = useState("");
+  const [motorExtraccion, setMotorExtraccion] = useState<"ia" | "local">("ia");
+  const [mostrarTexto, setMostrarTexto] = useState(false);
+  const [textoCrudo, setTextoCrudo] = useState("");
 
   const puedeEditar = ["owner", "admin", "accountant", "treasury"].includes(activeRole ?? "");
 
@@ -128,12 +138,20 @@ export function CsfImporterPanel({
       for (const f of archivos) {
         const id = `${f.name}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
         try {
-          const csf = await extraerCsfDeArchivo(f, (msg) => setProgreso(msg));
+          const csf =
+            motorExtraccion === "ia"
+              ? await analizarCsfConIaArchivo(f, {
+                  targetRoleHint: destinoInicial,
+                  organizationId,
+                  onProgreso: (msg) => setProgreso(msg),
+                })
+              : await extraerCsfDeArchivo(f, (msg) => setProgreso(msg));
           const rol = await detectarRolCsf(organizationId, legalEntityId, csf.rfc);
           const destino: DestinoCsf = rol.rol === "nuevo" ? destinoInicial : rol.rol;
           nuevos.push({
             id,
             archivo: f.name,
+            fileRef: f,
             csf,
             rolDetectado: rol.rol,
             destino,
@@ -145,7 +163,9 @@ export function CsfImporterPanel({
           nuevos.push({
             id,
             archivo: f.name,
+            fileRef: f,
             error: err instanceof Error ? err.message : "No se pudo leer la CSF.",
+            errorMotor: motorExtraccion,
             destino: destinoInicial,
             sincronizarRegimenes: true,
             sincronizarObligaciones: true,
@@ -154,6 +174,78 @@ export function CsfImporterPanel({
         }
       }
       setItems((prev) => [...nuevos, ...prev]);
+    } finally {
+      setBusy(false);
+      setProgreso("");
+    }
+  };
+
+  const reintentarConLocal = async (item: ItemCsf) => {
+    if (!item.fileRef) return;
+    setBusy(true);
+    setErrorGlobal("");
+    try {
+      const csf = await extraerCsfDeArchivo(item.fileRef, (msg) => setProgreso(msg));
+      const rol = await detectarRolCsf(organizationId, legalEntityId, csf.rfc);
+      const destino: DestinoCsf = rol.rol === "nuevo" ? destinoInicial : rol.rol;
+      updateItem(item.id, {
+        csf,
+        error: undefined,
+        errorMotor: undefined,
+        rolDetectado: rol.rol,
+        destino,
+        mostrarObligaciones: csf.obligaciones.length > 0,
+      });
+    } catch (err) {
+      updateItem(item.id, {
+        error: err instanceof Error ? err.message : "No se pudo leer la CSF localmente.",
+        errorMotor: "local",
+      });
+    } finally {
+      setBusy(false);
+      setProgreso("");
+    }
+  };
+
+  const analizarTextoPegado = async () => {
+    const contenido = textoCrudo.trim();
+    if (!contenido) {
+      setErrorGlobal("Pega el texto de la CSF, XML u OCR antes de analizar.");
+      return;
+    }
+    setOpen(true);
+    setBusy(true);
+    setErrorGlobal("");
+    const id = `texto-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const pareceXml = /^<\?xml|^<[a-zA-Z0-9_:-]+[\s>]/i.test(contenido);
+    try {
+      const csf = await analizarCsfConIaTexto({
+        xmlText: pareceXml ? contenido : undefined,
+        rawText: pareceXml ? undefined : contenido,
+        fileName: pareceXml ? "texto-xml.xml" : "texto-ocr.txt",
+        targetRoleHint: destinoInicial,
+        organizationId,
+        onProgreso: (msg) => setProgreso(msg),
+      });
+      const rol = await detectarRolCsf(organizationId, legalEntityId, csf.rfc);
+      const destino: DestinoCsf = rol.rol === "nuevo" ? destinoInicial : rol.rol;
+      setItems((prev) => [
+        {
+          id,
+          archivo: csf.archivo ?? (pareceXml ? "texto-xml.xml" : "texto-ocr.txt"),
+          csf,
+          rolDetectado: rol.rol,
+          destino,
+          sincronizarRegimenes: true,
+          sincronizarObligaciones: true,
+          mostrarObligaciones: csf.obligaciones.length > 0,
+        },
+        ...prev,
+      ]);
+      setTextoCrudo("");
+      setMostrarTexto(false);
+    } catch (err) {
+      setErrorGlobal(err instanceof Error ? err.message : "No se pudo analizar el texto con IA.");
     } finally {
       setBusy(false);
       setProgreso("");
@@ -283,12 +375,12 @@ export function CsfImporterPanel({
             <p className="font-label-md font-semibold">{titulo}</p>
             <p className="font-label-xs text-on-surface-variant">
               Extrae RFC, razón social, domicilio, regímenes, actividades y obligaciones desde PDF,
-              ZIP o imagen.
+              ZIP, imagen o texto XML/OCR.
             </p>
           </div>
         </div>
         <Button size="sm" variant="secondary" onClick={() => setOpen((v) => !v)}>
-          {open ? "Ocultar lector CSF" : "Cargar CSF (PDF / ZIP)"}
+          {open ? "Ocultar lector CSF" : "Cargar CSF (PDF / ZIP / IA)"}
         </Button>
       </div>
 
@@ -306,6 +398,90 @@ export function CsfImporterPanel({
             >
               {errorGlobal}
             </p>
+          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-outline-variant bg-surface-container-low px-3 py-2">
+            <div
+              className="flex flex-wrap items-center gap-2 text-xs"
+              role="group"
+              aria-label="Motor de extracción de CSF"
+            >
+              <span className="font-semibold text-on-surface-variant">Motor:</span>
+              <button
+                type="button"
+                aria-pressed={motorExtraccion === "ia"}
+                onClick={() => setMotorExtraccion("ia")}
+                className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
+                  motorExtraccion === "ia"
+                    ? "bg-primary text-on-primary"
+                    : "border border-outline-variant bg-surface-container-lowest text-on-surface"
+                }`}
+              >
+                <Sparkles size={13} aria-hidden="true" /> IA (Gemini)
+              </button>
+              <button
+                type="button"
+                aria-pressed={motorExtraccion === "local"}
+                onClick={() => setMotorExtraccion("local")}
+                className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
+                  motorExtraccion === "local"
+                    ? "bg-primary text-on-primary"
+                    : "border border-outline-variant bg-surface-container-lowest text-on-surface"
+                }`}
+              >
+                <FileText size={13} aria-hidden="true" /> Parser local
+              </button>
+            </div>
+            <button
+              type="button"
+              className="text-xs font-semibold text-primary hover:underline"
+              onClick={() => setMostrarTexto((v) => !v)}
+            >
+              {mostrarTexto ? "Ocultar texto XML / OCR" : "Pegar texto de CSF / XML / OCR"}
+            </button>
+          </div>
+
+          {mostrarTexto && (
+            <div className="space-y-2 rounded-xl border border-outline-variant bg-surface-container-low p-3">
+              <label className="block text-xs font-semibold text-on-surface">
+                Pega el contenido de un XML (CFDI) o texto extraído/OCR de la CSF
+                <textarea
+                  rows={5}
+                  value={textoCrudo}
+                  onChange={(e) => setTextoCrudo(e.target.value)}
+                  disabled={busy}
+                  placeholder="Ejemplo: RFC: XAXX010101000, Denominación/Razón Social: ..., Código Postal: 38000, o un fragmento <cfdi:Comprobante>..."
+                  className="mt-1.5 w-full rounded-lg border border-outline-variant bg-surface-container-lowest p-2.5 font-mono text-xs text-on-surface focus:outline-none focus:ring-1 focus:ring-primary"
+                />
+              </label>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] text-on-surface-variant">
+                  El análisis con IA detecta automáticamente RFC, razón social, régimen SAT, CP y
+                  domicilio.
+                </span>
+                <div className="flex gap-2">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={busy}
+                    onClick={() => {
+                      setTextoCrudo("");
+                      setMostrarTexto(false);
+                    }}
+                  >
+                    Cancelar
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    disabled={busy || !textoCrudo.trim()}
+                    onClick={() => void analizarTextoPegado()}
+                  >
+                    <Sparkles size={13} /> Analizar texto con IA
+                  </Button>
+                </div>
+              </div>
+            </div>
           )}
 
           <div
@@ -332,8 +508,9 @@ export function CsfImporterPanel({
                 : "Arrastra una o varias CSF (.pdf), un .zip o imagen escaneada"}
             </p>
             <p className="mt-1 text-xs text-on-surface-variant">
-              Procesamiento 100% local en tu navegador · respaldo OCR automático para PDFs
-              escaneados
+              {motorExtraccion === "ia"
+                ? "Análisis inteligente en servidor (Gemini) · no retiene el documento"
+                : "Procesamiento 100% local en tu navegador · respaldo OCR automático para PDFs escaneados"}
             </p>
             <label className="mt-3 inline-flex cursor-pointer items-center rounded-lg bg-primary px-4 py-1.5 text-xs font-semibold text-on-primary hover:opacity-95">
               Seleccionar CSF
@@ -408,9 +585,21 @@ export function CsfImporterPanel({
                 return (
                   <div
                     key={item.id}
-                    className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 font-body-sm text-rose-800"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 font-body-sm text-rose-800"
                   >
-                    <strong>{item.archivo}:</strong> {item.error}
+                    <span>
+                      <strong>{item.archivo}:</strong> {item.error}
+                    </span>
+                    {item.errorMotor === "ia" && item.fileRef && (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        disabled={busy}
+                        onClick={() => void reintentarConLocal(item)}
+                      >
+                        Probar con parser local
+                      </Button>
+                    )}
                   </div>
                 );
               }
@@ -466,10 +655,19 @@ export function CsfImporterPanel({
                             Detectado: {item.rolDetectado}
                           </Badge>
                         )}
+                        {c.origen === "ai" && (
+                          <Badge variant="info" size="sm">
+                            <Sparkles size={11} className="mr-1 inline" aria-hidden="true" />
+                            IA · Gemini
+                          </Badge>
+                        )}
                       </div>
                       <p className="font-body-sm font-semibold text-on-surface">{c.razonSocial}</p>
                       {c.regimenCapital && (
                         <p className="font-label-xs text-on-surface-variant">{c.regimenCapital}</p>
+                      )}
+                      {c.resumenIa && (
+                        <p className="font-label-xs text-primary">{c.resumenIa}</p>
                       )}
                     </div>
 

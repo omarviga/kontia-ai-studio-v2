@@ -32,6 +32,7 @@ import { dentroDeRango, redondear2, type CuentaContable, type PolizaContable } f
 import type { AuditoriaReporte } from '@/kontia/services/contabilidad/auditoriaReporte';
 import { generarPdfReporteFinanciero } from '@/kontia/services/pdfActa';
 import { ReporteExport } from '@/kontia/components/reportes/ReporteExport';
+import { ProyeccionLiquidezPanel } from '@/kontia/components/contabilidad/ProyeccionLiquidezPanel';
 
 const INPUT =
   'rounded-lg border border-outline-variant bg-surface-container-lowest px-2 py-1.5 font-body-sm text-on-surface focus:outline-none focus:ring-1 focus:ring-primary';
@@ -259,6 +260,15 @@ export default function FlujoEfectivoPage() {
           ))}
         </div>
       </section>
+
+      <ProyeccionLiquidezPanel
+        organizationId={orgActiva}
+        legalEntityId={entityId}
+        rfcPropio={identidad?.rfc ?? ''}
+        saldoContable={resultado.efectivoFinal}
+        saldoBancarioConciliado={saldoBancario?.total ?? null}
+        corte={hasta || undefined}
+      />
 
       <section className="mt-4 rounded-xl border border-outline-variant p-space-md">
         <p className="font-label-sm">Validaciones de integridad</p>
