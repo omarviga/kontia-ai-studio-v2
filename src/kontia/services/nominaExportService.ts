@@ -15,7 +15,12 @@
  *   - Documento PDF (`.pdf`, vía `pdfmake` en orientación horizontal) con
  *     cabecera de marca, tarjetas KPI y una sección paginada por periodo.
  */
-import type { Content, CustomTableLayout, TDocumentDefinitions } from 'pdfmake/interfaces';
+import type {
+  Content,
+  CustomTableLayout,
+  TableCell,
+  TDocumentDefinitions,
+} from 'pdfmake/interfaces';
 import type { WorkBook, WorkSheet } from 'xlsx-js-style';
 import { diaSiguiente } from '@/kontia/lib/periodo';
 import { getSupabase } from '@/kontia/lib/supabase';
@@ -193,13 +198,13 @@ export function etiquetaPeriodicidad(codigo?: string | null): string {
 function periodoDesdeFecha(fechaIso: string | null | undefined): string {
   const limpio = String(fechaIso ?? '').trim();
   const m = /^(\d{4}-\d{2})/.exec(limpio);
-  return m ? m[1] : 'sin-periodo';
+  return m?.[1] ?? 'sin-periodo';
 }
 
 function fechaSoloDia(fechaIso: string | null | undefined): string {
   const limpio = String(fechaIso ?? '').trim();
   const m = /^(\d{4}-\d{2}-\d{2})/.exec(limpio);
-  return m ? m[1] : '';
+  return m?.[1] ?? '';
 }
 
 function esDocumentoCanonicoNomina(payload: unknown): payload is { nomina?: Partial<CanonicalDocument> | null } {
@@ -211,7 +216,7 @@ function esDocumentoCanonicoNomina(payload: unknown): payload is { nomina?: Part
  * exportable, extrayendo percepciones, ISR, IMSS, INFONAVIT y neto real.
  */
 export function mapearDfnAReciboExportable(row: Record<string, unknown>): ReciboNominaExportable {
-  const compRel = row.document_complements as
+  const compRel = row['document_complements'] as
     | { payload?: unknown }
     | Array<{ payload?: unknown }>
     | null
@@ -222,7 +227,7 @@ export function mapearDfnAReciboExportable(row: Record<string, unknown>): Recibo
       ? (payload.nomina as Partial<CanonicalDocument>)
       : null;
 
-  const partiesRel = row.fiscal_document_parties as
+  const partiesRel = row['fiscal_document_parties'] as
     | Array<{ role?: string; rfc?: string; business_name?: string }>
     | null
     | undefined;
@@ -230,7 +235,7 @@ export function mapearDfnAReciboExportable(row: Record<string, unknown>): Recibo
     ? partiesRel.find((p) => String(p.role ?? '').toUpperCase() === 'RECEIVER')
     : undefined;
 
-  const satRel = row.sat_metadata as
+  const satRel = row['sat_metadata'] as
     | { sat_status?: string; cancelled?: boolean }
     | Array<{ sat_status?: string; cancelled?: boolean }>
     | null
@@ -258,14 +263,14 @@ export function mapearDfnAReciboExportable(row: Record<string, unknown>): Recibo
 
   // Si el complemento no trae desglose de deducciones, usamos taxes_withheld como respaldo de ISR.
   if (deductions.length === 0) {
-    const withheld = Number(row.taxes_withheld ?? 0);
+    const withheld = Number(row['taxes_withheld'] ?? 0);
     if (Number.isFinite(withheld) && withheld > 0) isrRetenido = withheld;
   }
 
   const fechaPago =
     fechaSoloDia(nominaRaw?.document?.fechaPago) ||
     fechaSoloDia(nominaRaw?.document?.fechaEmision) ||
-    fechaSoloDia(row.issue_date as string | null) ||
+    fechaSoloDia(row['issue_date'] as string | null) ||
     '';
 
   const periodo =
@@ -274,23 +279,23 @@ export function mapearDfnAReciboExportable(row: Record<string, unknown>): Recibo
       : periodoDesdeFecha(fechaPago);
 
   const percepciones = r2(
-    Number(nominaRaw?.totals?.totalEarnings ?? row.subtotal ?? 0),
+    Number(nominaRaw?.totals?.totalEarnings ?? row['subtotal'] ?? 0),
   );
   const gravado = r2(Number(nominaRaw?.totals?.taxableAmount ?? 0));
   const exento = r2(Number(nominaRaw?.totals?.exemptAmount ?? 0));
   const deducciones = r2(
-    Number(nominaRaw?.totals?.totalDeductions ?? row.discount ?? row.taxes_withheld ?? 0),
+    Number(nominaRaw?.totals?.totalDeductions ?? row['discount'] ?? row['taxes_withheld'] ?? 0),
   );
   const otrosPagos = r2(Number(nominaRaw?.totals?.totalOtherPayments ?? 0));
-  const neto = r2(Number(nominaRaw?.totals?.netAmount ?? row.total ?? 0));
+  const neto = r2(Number(nominaRaw?.totals?.netAmount ?? row['total'] ?? 0));
 
   const estatusSat = satRow?.cancelled
     ? 'CANCELADO'
     : String(satRow?.sat_status ?? nominaRaw?.document?.estatusSAT ?? 'VIGENTE').toUpperCase();
 
   return {
-    id: String(row.id ?? row.uuid_cfdi ?? ''),
-    uuid: String(row.uuid_cfdi ?? nominaRaw?.document?.documentId ?? '').toUpperCase(),
+    id: String(row['id'] ?? row['uuid_cfdi'] ?? ''),
+    uuid: String(row['uuid_cfdi'] ?? nominaRaw?.document?.documentId ?? '').toUpperCase(),
     periodo,
     fechaPago,
     periodicidad: etiquetaPeriodicidad(nominaRaw?.accounting?.periodicity),
@@ -1060,11 +1065,11 @@ export function construirDefinicionPdfNominaPeriodos(
       { text: fmtMoneda(r.neto), fontSize: 7, bold: true, alignment: 'right', color: COLOR_PDF.azulOscuro },
     ]);
 
-    const filaTotal: Content[] = [
+    const filaTotal: TableCell[] = [
       { text: `TOTAL ${g.periodo}`, colSpan: 4, fontSize: 7.5, bold: true, color: COLOR_PDF.azulOscuro },
-      {},
-      {},
-      {},
+      { text: '' },
+      { text: '' },
+      { text: '' },
       { text: fmtMoneda(g.totales.percepciones), fontSize: 7.5, bold: true, alignment: 'right', color: COLOR_PDF.azulOscuro },
       { text: fmtMoneda(g.totales.isrRetenido), fontSize: 7.5, bold: true, alignment: 'right', color: COLOR_PDF.azulOscuro },
       { text: fmtMoneda(g.totales.imssObrero), fontSize: 7.5, bold: true, alignment: 'right', color: COLOR_PDF.azulOscuro },
