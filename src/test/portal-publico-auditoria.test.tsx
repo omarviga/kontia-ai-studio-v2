@@ -6,7 +6,10 @@ import {
   construirVistaPortal,
   esOrigenDesarrollo,
   generarTokenPortal,
+  guardarOrigenPublicoPortal,
   hashTokenPortal,
+  leerOrigenPublicoPortal,
+  normalizarOrigenPublicoPortal,
   normalizarPayloadPortal,
   tiempoRestanteEtiqueta,
   urlMailtoPortal,
@@ -118,6 +121,23 @@ describe("portalCompartido — seguridad y utilidades", () => {
     });
     expect(mail).toContain("mailto:?subject=");
     expect(mail).toContain(encodeURIComponent("https://app.kontia.mx/portal/abc"));
+  });
+
+  it("valida y persiste el dominio público personalizado solo para http/https", () => {
+    localStorage.clear();
+    expect(normalizarOrigenPublicoPortal("https://app.kontia.mx/ruta/extra/")).toBe(
+      "https://app.kontia.mx",
+    );
+    expect(normalizarOrigenPublicoPortal("javascript:alert(1)")).toBeNull();
+    expect(normalizarOrigenPublicoPortal("app.kontia.mx")).toBeNull();
+
+    expect(guardarOrigenPublicoPortal("org-url", "https://portal.cliente.mx/tablero")).toBe(
+      "https://portal.cliente.mx",
+    );
+    expect(leerOrigenPublicoPortal("org-url")).toBe("https://portal.cliente.mx");
+    expect(() => guardarOrigenPublicoPortal("org-url", "data:text/html,hi")).toThrow(/URL válida/i);
+    expect(guardarOrigenPublicoPortal("org-url", "")).toBeNull();
+    expect(leerOrigenPublicoPortal("org-url")).toBeNull();
   });
 });
 
@@ -290,5 +310,60 @@ describe("PortalCompartidoPanel", () => {
     await waitFor(() => {
       expect(rpcMock).toHaveBeenCalledWith("revoke_shared_dashboard", { p_id: "link-nuevo-2" });
     });
+  });
+
+  it("permite configurar un dominio público personalizado y lo usa al generar enlaces", async () => {
+    localStorage.clear();
+    rpcMock.mockImplementation(async (fn: string) => {
+      if (fn === "list_shared_dashboards") return { data: [], error: null };
+      if (fn === "create_shared_dashboard") {
+        return {
+          data: {
+            id: "link-prod-1",
+            expires_at: new Date(Date.now() + 7 * 86_400_000).toISOString(),
+            dias: 7,
+          },
+          error: null,
+        };
+      }
+      return { data: null, error: null };
+    });
+
+    render(
+      <PortalCompartidoPanel
+        organizationId="org-custom"
+        legalEntityId="ent-1"
+        empresaNombre="Empresa Prod"
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/No hay enlaces activos/i)).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Configurar dominio" }));
+    const input = screen.getByLabelText("Dominio público para enlaces del portal");
+
+    // Rechaza esquema inseguro
+    fireEvent.change(input, { target: { value: "javascript:alert(1)" } });
+    fireEvent.click(screen.getByRole("button", { name: "Guardar dominio" }));
+    expect(screen.getByRole("alert")).toHaveTextContent(/URL válida/i);
+
+    // Guarda dominio HTTPS válido
+    fireEvent.change(input, { target: { value: "https://portal.kontia.mx/subruta" } });
+    fireEvent.click(screen.getByRole("button", { name: "Guardar dominio" }));
+    expect(screen.getByText("Personalizado")).toBeInTheDocument();
+    expect(screen.getByText("https://portal.kontia.mx")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Generar enlace" }));
+    await waitFor(() => {
+      expect(screen.getByText("Nuevo enlace activo")).toBeInTheDocument();
+    });
+
+    const enlaceInput = screen.getByLabelText("Enlace del portal del dueño") as HTMLInputElement;
+    expect(enlaceInput.value.startsWith("https://portal.kontia.mx/portal/")).toBe(true);
+    expect(
+      screen.queryByText(/Este enlace apunta a un entorno de vista previa/i),
+    ).not.toBeInTheDocument();
   });
 });

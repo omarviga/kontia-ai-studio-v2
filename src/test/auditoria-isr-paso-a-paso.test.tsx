@@ -225,12 +225,51 @@ describe("AuditoriaIsrPasoAPasoPanel", () => {
   });
 });
 
-describe("ValidacionIsrNominaPanel — botón Auditar inline", () => {
-  it("expande el desglose paso a paso del renglón seleccionado y lo oculta", () => {
-    render(<ValidacionIsrNominaPanel />);
+describe("ValidacionIsrNominaPanel — recibos CFDI tipo N reales y Auditar inline", () => {
+  beforeEach(() => {
+    cargarRecibosMock.mockReset();
+  });
+
+  it("carga recibos CFDI tipo N reales sin muestra hardcodeada y expande el desglose paso a paso", async () => {
+    const isrExacto = calcularDesgloseIsrAnexo8(3500, "semanal").isrEsperado;
+    cargarRecibosMock.mockResolvedValue({
+      recibos: [
+        crearReciboCfdi({
+          id: "dfn-ok",
+          nombre: "JUAN PEREZ GOMEZ",
+          periodicidad: "02",
+          gravado: 3500,
+          percepciones: 3500,
+          isrRetenido: isrExacto,
+        }),
+        crearReciboCfdi({
+          id: "disp-skip",
+          origen: "dispersion",
+          nombre: "SOLO DISPERSION",
+        }),
+      ],
+      origenPrincipal: "cfdi_dfn",
+      totalServidor: 2,
+      truncado: false,
+      conteos: { total: 2, vigentes: 2, cancelados: 0 },
+    });
+
+    render(<ValidacionIsrNominaPanel organizationId="org-1" legalEntityId="ent-1" />);
+
+    await waitFor(() => {
+      expect(screen.getByText("JUAN PEREZ GOMEZ")).toBeInTheDocument();
+    });
+
+    expect(cargarRecibosMock).toHaveBeenCalledWith({
+      organizationId: "org-1",
+      legalEntityId: "ent-1",
+      cargarTodo: true,
+    });
+    expect(screen.queryByText("Cargar Muestra RMF")).not.toBeInTheDocument();
+    expect(screen.queryByText("SOLO DISPERSION")).not.toBeInTheDocument();
 
     const botonesAuditar = screen.getAllByRole("button", { name: "Auditar" });
-    expect(botonesAuditar.length).toBeGreaterThan(0);
+    expect(botonesAuditar).toHaveLength(1);
 
     const primero = botonesAuditar[0];
     if (!primero) throw new Error("Falta botón Auditar");
@@ -242,5 +281,31 @@ describe("ValidacionIsrNominaPanel — botón Auditar inline", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Ocultar" }));
     expect(screen.queryByText(/Auditoría paso a paso · JUAN PEREZ GOMEZ/i)).not.toBeInTheDocument();
+  });
+
+  it("muestra estado vacío real cuando no hay CFDI tipo N y permite cotejo manual opcional", async () => {
+    cargarRecibosMock.mockResolvedValue({
+      recibos: [],
+      origenPrincipal: "ninguno",
+      totalServidor: 0,
+      truncado: false,
+      conteos: { total: 0, vigentes: 0, cancelados: 0 },
+    });
+
+    render(<ValidacionIsrNominaPanel organizationId="org-1" legalEntityId="ent-1" />);
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(/Aún no hay recibos CFDI de nómina tipo N registrados/i),
+      ).toBeInTheDocument();
+    });
+
+    fireEvent.change(screen.getByPlaceholderText("Nombre del trabajador"), {
+      target: { value: "PEDRO RUIZ" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Validar Recibo" }));
+
+    expect(screen.getByText("PEDRO RUIZ")).toBeInTheDocument();
+    expect(screen.getByText("Manual")).toBeInTheDocument();
   });
 });

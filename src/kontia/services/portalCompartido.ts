@@ -122,6 +122,58 @@ export function construirUrlPortal(origen: string, token: string): string {
   return `${base}/portal/${token}`;
 }
 
+const CLAVE_ORIGEN_PUBLICO_PORTAL = 'kontia:portal:baseUrl:';
+
+/**
+ * Valida y normaliza un dominio/origen público personalizado (solo `http:` o `https:`).
+ * Devuelve `url.origin` sin ruta ni barra final, o `null` si no es una URL válida.
+ */
+export function normalizarOrigenPublicoPortal(valor: string): string | null {
+  const limpio = String(valor ?? '').trim();
+  if (!limpio) return null;
+  try {
+    const parsed = new URL(limpio);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
+
+/** Lee el dominio público personalizado guardado por organización en localStorage. */
+export function leerOrigenPublicoPortal(organizationId: string): string | null {
+  if (typeof window === 'undefined' || !organizationId) return null;
+  try {
+    const guardado = window.localStorage.getItem(`${CLAVE_ORIGEN_PUBLICO_PORTAL}${organizationId}`);
+    return guardado ? normalizarOrigenPublicoPortal(guardado) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Guarda o limpia el dominio público personalizado por organización en localStorage. */
+export function guardarOrigenPublicoPortal(organizationId: string, valor: string): string | null {
+  if (typeof window === 'undefined' || !organizationId) return null;
+  const clave = `${CLAVE_ORIGEN_PUBLICO_PORTAL}${organizationId}`;
+  const limpio = String(valor ?? '').trim();
+  if (!limpio) {
+    try {
+      window.localStorage.removeItem(clave);
+    } catch {
+      /* almacenamiento no disponible */
+    }
+    return null;
+  }
+  const normalizado = normalizarOrigenPublicoPortal(limpio);
+  if (!normalizado) {
+    throw new Error(
+      'Ingresa una URL válida con https:// o http:// (por ejemplo, https://app.kontia.mx).',
+    );
+  }
+  window.localStorage.setItem(clave, normalizado);
+  return normalizado;
+}
+
 /** Indica si la URL pertenece a un entorno de vista previa/desarrollo. */
 export function esOrigenDesarrollo(urlOrOrigin: string): boolean {
   try {
@@ -394,8 +446,16 @@ export async function crearEnlacePortal(entrada: {
   });
   if (error) throw new Error(error.message);
   const fila = (data ?? {}) as Record<string, unknown>;
+  const origenNormalizado = entrada.origen
+    ? normalizarOrigenPublicoPortal(entrada.origen)
+    : null;
+  if (entrada.origen && !origenNormalizado) {
+    throw new Error(
+      'El dominio público configurado no es válido. Usa https:// o http:// (por ejemplo, https://app.kontia.mx).',
+    );
+  }
   const origen =
-    entrada.origen ??
+    origenNormalizado ??
     (typeof window !== 'undefined' ? window.location.origin : 'https://kontia.mx');
   return {
     id: String(fila['id'] ?? ''),

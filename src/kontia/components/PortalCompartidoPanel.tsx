@@ -12,6 +12,7 @@ import {
   ChevronUp,
   Copy,
   ExternalLink,
+  Globe,
   Mail,
   MessageCircle,
   RefreshCw,
@@ -25,6 +26,8 @@ import {
   crearEnlacePortal,
   enlaceVigente,
   esOrigenDesarrollo,
+  guardarOrigenPublicoPortal,
+  leerOrigenPublicoPortal,
   listarEnlacesPortal,
   revocarEnlacePortal,
   tiempoRestanteEtiqueta,
@@ -73,6 +76,25 @@ export function PortalCompartidoPanel({
   } | null>(null);
   const [copiado, setCopiado] = useState(false);
   const [mostrarHistorial, setMostrarHistorial] = useState(false);
+  const [origenPersonalizado, setOrigenPersonalizado] = useState<string | null>(() =>
+    leerOrigenPublicoPortal(organizationId),
+  );
+  const [editandoOrigen, setEditandoOrigen] = useState(false);
+  const [borradorOrigen, setBorradorOrigen] = useState(() =>
+    leerOrigenPublicoPortal(organizationId) ?? '',
+  );
+  const [errorOrigen, setErrorOrigen] = useState<string | null>(null);
+
+  useEffect(() => {
+    const guardado = leerOrigenPublicoPortal(organizationId);
+    setOrigenPersonalizado(guardado);
+    setBorradorOrigen(guardado ?? '');
+    setErrorOrigen(null);
+  }, [organizationId]);
+
+  const origenActual =
+    typeof window !== 'undefined' ? window.location.origin : 'https://kontia.mx';
+  const origenEfectivo = origenPersonalizado ?? origenActual;
 
   const cargarEnlaces = useCallback(async () => {
     setCargandoLista(true);
@@ -112,6 +134,7 @@ export function PortalCompartidoPanel({
         organizationId,
         legalEntityId,
         dias: diasVigencia,
+        origen: origenEfectivo,
       });
       setEnlaceNuevo({
         id: creado.id,
@@ -125,6 +148,27 @@ export function PortalCompartidoPanel({
     } finally {
       setCreando(false);
     }
+  };
+
+  const guardarDominioPublico = (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorOrigen(null);
+    try {
+      const guardado = guardarOrigenPublicoPortal(organizationId, borradorOrigen);
+      setOrigenPersonalizado(guardado);
+      setBorradorOrigen(guardado ?? '');
+      setEditandoOrigen(false);
+    } catch (err) {
+      setErrorOrigen(err instanceof Error ? err.message : 'URL inválida.');
+    }
+  };
+
+  const restablecerDominioPublico = () => {
+    guardarOrigenPublicoPortal(organizationId, '');
+    setOrigenPersonalizado(null);
+    setBorradorOrigen('');
+    setErrorOrigen(null);
+    setEditandoOrigen(false);
   };
 
   const revocar = async (id: string) => {
@@ -198,6 +242,76 @@ export function PortalCompartidoPanel({
             </Button>
           )}
         </div>
+      </div>
+
+      {/* Configuración del dominio público para los enlaces compartidos */}
+      <div className="rounded-lg border border-outline-variant/80 bg-surface-container-low/50 px-3 py-2 space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <Globe size={14} className="text-on-surface-variant shrink-0" aria-hidden="true" />
+            <span className="font-label-xs text-on-surface-variant">Dominio público:</span>
+            <span className="font-mono text-xs text-on-surface truncate">{origenEfectivo}</span>
+            {origenPersonalizado ? (
+              <Badge variant="success" size="sm">
+                Personalizado
+              </Badge>
+            ) : esOrigenDesarrollo(origenEfectivo) ? (
+              <Badge variant="warning" size="sm">
+                Vista previa
+              </Badge>
+            ) : null}
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setEditandoOrigen((v) => !v);
+              setErrorOrigen(null);
+              setBorradorOrigen(origenPersonalizado ?? '');
+            }}
+            aria-expanded={editandoOrigen}
+            className="font-label-xs font-medium text-primary hover:underline"
+          >
+            {editandoOrigen ? 'Cancelar' : 'Configurar dominio'}
+          </button>
+        </div>
+
+        {editandoOrigen && (
+          <form onSubmit={guardarDominioPublico} className="space-y-2 pt-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                inputMode="url"
+                aria-label="Dominio público para enlaces del portal"
+                placeholder="https://app.kontia.mx"
+                value={borradorOrigen}
+                onChange={(e) => setBorradorOrigen(e.target.value)}
+                className="min-w-0 flex-1 rounded-lg border border-outline-variant bg-surface px-2.5 py-1.5 font-mono text-xs text-on-surface focus:outline-none focus:ring-2 focus:ring-primary"
+              />
+              <Button type="submit" size="sm">
+                Guardar dominio
+              </Button>
+              {origenPersonalizado && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={restablecerDominioPublico}
+                >
+                  Usar actual
+                </Button>
+              )}
+            </div>
+            <p className="font-label-xs text-on-surface-variant">
+              Solo se aceptan direcciones <code>https://</code> o <code>http://</code>. Se guarda
+              en este navegador para esta organización y se usa en los enlaces nuevos.
+            </p>
+            {errorOrigen && (
+              <p role="alert" className="font-label-xs text-rose-700">
+                {errorOrigen}
+              </p>
+            )}
+          </form>
+        )}
       </div>
 
       {error && (
