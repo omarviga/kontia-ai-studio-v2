@@ -74,6 +74,7 @@ import {
 } from "@/kontia/services/retencionesService";
 import { PreCierreMultiempresaPanel } from "@/kontia/components/cierre/PreCierreMultiempresaPanel";
 import { CsfImporterPanel } from "@/kontia/components/csf/CsfImporterPanel";
+import { ComparacionCruzadaIvaIsrPanel } from "@/kontia/components/obligaciones/ComparacionCruzadaIvaIsrPanel";
 
 const INPUT =
   "w-full rounded-lg border border-outline-variant bg-surface-container-lowest px-2 py-1.5 font-body-sm text-on-surface focus:outline-none focus:ring-1 focus:ring-primary";
@@ -1492,6 +1493,14 @@ export function ObligacionesPage() {
         régimen (ISR, IVA, retenciones, DIOT y contabilidad electrónica cuando aplican); la
         declaración anual se consulta en el calendario fiscal. KONTIA no presenta declaraciones.
       </p>
+
+      <ComparacionCruzadaIvaIsrPanel
+        organizationId={orgId}
+        legalEntityId={entidad?.id ?? null}
+        rfcEntidad={entidad?.rfc ?? null}
+        periodo={periodo}
+        obligaciones={rows}
+      />
 
       <PreCierreMultiempresaPanel
         organizationId={orgId}
