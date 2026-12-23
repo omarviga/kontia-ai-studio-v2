@@ -4,6 +4,7 @@
  */
 import { useAuth } from '@/kontia/contexts/AuthContext';
 import { NominaTabs } from '@/kontia/components/nomina/NominaTabs';
+import { AuditorIsrCfdiPanel } from '@/kontia/components/nomina/AuditorIsrCfdiPanel';
 import { ValidacionIsrNominaPanel } from '@/kontia/components/nomina/ValidacionIsrNominaPanel';
 
 export function NominaIsrPage() {
@@ -20,6 +21,8 @@ export function NominaIsrPage() {
       </div>
 
       <NominaTabs />
+
+      <AuditorIsrCfdiPanel />
 
       <ValidacionIsrNominaPanel />
     </div>
