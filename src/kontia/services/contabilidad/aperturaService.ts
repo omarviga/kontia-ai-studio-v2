@@ -24,6 +24,7 @@
 import { getSupabase } from '@/kontia/lib/supabase';
 import { registrarDecisionAudit } from '@/kontia/services/auditDecision';
 import { redondear2, type CuentaContable } from './tipos';
+import { conCompatSatPolizaType, sinCampoSatPolizaType } from './journalPolizaCompat';
 
 export interface FilaApertura {
   accountId: string;
@@ -257,13 +258,31 @@ export async function buscarAperturaExistente(
   legalEntityId: string
 ): Promise<{ id: string; date: string; total: number } | null> {
   const sb = getSupabase();
-  const { data: entries } = await sb
-    .from('journal_entries')
-    .select('id, entry_date')
-    .eq('legal_entity_id', legalEntityId)
-    .eq('sat_poliza_type', 'A')
-    .eq('status', 'posted')
-    .limit(1);
+  const { data: entries } = await conCompatSatPolizaType(
+    () =>
+      sb
+        .from('journal_entries')
+        .select('id, entry_date')
+        .eq('legal_entity_id', legalEntityId)
+        .eq('sat_poliza_type', 'A')
+        .eq('status', 'posted')
+        .limit(1),
+    async () => {
+      const r = await sb
+        .from('journal_entries')
+        .select('id, entry_date, concept')
+        .eq('legal_entity_id', legalEntityId)
+        .eq('entry_type', 'diario')
+        .eq('status', 'posted')
+        .order('entry_date', { ascending: true })
+        .limit(50);
+      if (r.error) return r;
+      const match = (r.data ?? []).find((row) =>
+        /p[oó]liza de apertura|saldos iniciales/i.test(String(row.concept ?? '')),
+      );
+      return { data: match ? [match] : [], error: null };
+    },
+  );
   const entry = entries?.[0];
   if (!entry) return null;
   const { data: lines } = await sb
@@ -350,26 +369,26 @@ export async function generarPolizaApertura(entrada: {
     .limit(1);
   const entryNumber = Number(previos?.[0]?.entry_number ?? 0) + 1;
 
-  const { data: creada, error: errEntry } = await sb
-    .from('journal_entries')
-    .insert({
-      organization_id: entrada.organizationId,
-      legal_entity_id: entrada.legalEntityId,
-      fiscal_period_id: String(periodo.id),
-      entry_number: entryNumber,
-      entry_date: entrada.fecha,
-      entry_type: 'diario',
-      sat_poliza_type: 'A',
-      concept:
-        `Póliza de apertura — saldos iniciales al ${entrada.fecha}` +
-        (entrada.conceptoSufijo ? ` ${entrada.conceptoSufijo}` : ''),
-      status: 'posted',
-      posted_at: new Date().toISOString(),
-      posted_by: usuario,
-      created_by: usuario,
-    })
-    .select('id')
-    .single();
+  const payloadApertura = {
+    organization_id: entrada.organizationId,
+    legal_entity_id: entrada.legalEntityId,
+    fiscal_period_id: String(periodo.id),
+    entry_number: entryNumber,
+    entry_date: entrada.fecha,
+    entry_type: 'diario',
+    sat_poliza_type: 'A',
+    concept:
+      `Póliza de apertura — saldos iniciales al ${entrada.fecha}` +
+      (entrada.conceptoSufijo ? ` ${entrada.conceptoSufijo}` : ''),
+    status: 'posted',
+    posted_at: new Date().toISOString(),
+    posted_by: usuario,
+    created_by: usuario,
+  };
+  const { data: creada, error: errEntry } = await conCompatSatPolizaType(
+    () => sb.from('journal_entries').insert(payloadApertura).select('id').single(),
+    () => sb.from('journal_entries').insert(sinCampoSatPolizaType(payloadApertura)).select('id').single(),
+  );
   if (errEntry || !creada) throw new Error(`Creando la póliza de apertura: ${errEntry?.message}`);
 
   const entryId = String(creada.id);

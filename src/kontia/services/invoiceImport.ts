@@ -8,7 +8,17 @@ import {validarRetenciones} from './fiscalValidation';
 import {proyectarDfnDesdeCfdi} from './xml/proyectarDfn';
 import {crearRepositorioSupabase,type SupabaseLike} from './bandejaInteligente/dfnRepository';
 import type {CanonicalCfdi} from '../types/importer';
-export type InvoiceImportContext={organizationId:string;legalEntityId:string;userId:string;rfc:string;direction:'issued'|'received'};
+export type InvoiceImportContext={
+  organizationId:string;
+  legalEntityId:string;
+  userId:string;
+  rfc:string;
+  direction:'issued'|'received';
+  /** Optimización de lote: evita consultar `legal_entities` en cada XML cuando ya se validó la entidad. */
+  prefetchedEntityRfc?:string;
+  /** Optimización de lote: mapa RFC -> entidad hermana de la misma organización. */
+  prefetchedSiblingByRfc?:Record<string,{id:string;rfc:string}>;
+};
 export type PreparedInvoice={name:string;xml:string;cfdi:CanonicalCfdi;paper?:InvoicePaperData;advertencias?:string[]};
 export type SaveInvoiceResult={
   id:string;
@@ -20,7 +30,9 @@ export type SaveInvoiceResult={
   pendingWarning?:string;
 };
 const MAX_BYTES=2*1024*1024;
-export async function readInvoiceXml(file:File){return new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(await file.arrayBuffer());}
+const DECODER_UTF8=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true});
+const ENCODER_UTF8=new TextEncoder();
+export async function readInvoiceXml(file:File){return DECODER_UTF8.decode(await file.arrayBuffer());}
 /**
  * Centavos de un importe de concepto. El SAT permite hasta 6 decimales en `Importe`
  * (p. ej. `3189.655100`); se redondea a centavos (medio hacia arriba) en vez de rechazarlo.
@@ -36,8 +48,9 @@ function centavosImporte(valor:string|null|undefined):bigint|null{
   return tercero>=5?base+1n:base;
 }
 /** Preflight is read-only. Namespace, actual party and document type precede storage. */
-export async function prepareInvoiceXml(name:string,xml:string,rfc:string,direction:'issued'|'received'):Promise<PreparedInvoice>{
- if(!/\.xml$/i.test(name)||new TextEncoder().encode(xml).length>MAX_BYTES)throw new Error('Selecciona XML de hasta 2 MB por archivo.');
+export async function prepareInvoiceXml(name:string,xml:string,rfc:string,direction:'issued'|'received',knownByteLength?:number):Promise<PreparedInvoice>{
+ const byteLen=knownByteLength??ENCODER_UTF8.encode(xml).length;
+ if(!/\.xml$/i.test(name)||byteLen>MAX_BYTES)throw new Error('Selecciona XML de hasta 2 MB por archivo.');
  const paper=parseInvoicePaperXml(xml);
  if(!['I','E'].includes(paper.type))throw new Error(paper.type==='P'?'Es un complemento de pago (REP, tipo P): impórtalo desde el detalle del cobro, no en el listado de facturas.':paper.type==='N'?'Es un recibo de nómina (tipo N): no es una factura de venta; su lugar es el módulo de Nómina.':paper.type==='T'?'Es un CFDI de traslado (tipo T): no es una factura de venta ni de compra.':`Tipo de comprobante ${paper.type||'sin tipo'} no admitido en este listado: solo facturas (I) y notas de crédito (E).`);
  if((direction==='issued'?paper.issuer.rfc:paper.receiver.rfc).trim().toUpperCase()!==rfc.trim().toUpperCase())throw new Error(`El RFC ${direction==='issued'?'emisor':'receptor'} no corresponde a la empresa seleccionada.`);
@@ -125,8 +138,12 @@ export async function savePreparedInvoice(prepared:PreparedInvoice,ctx:InvoiceIm
  const reutilizado=prepared.paper&&prepared.cfdi.uuid.toUpperCase()===prepared.paper.uuid&&(ctx.direction==='issued'?prepared.paper.issuer.rfc:prepared.paper.receiver.rfc).trim().toUpperCase()===ctx.rfc.trim().toUpperCase()&&['I','E'].includes(prepared.paper.type);
  const {cfdi,xml,paper}=reutilizado?prepared:await prepareInvoiceXml(prepared.name,prepared.xml,ctx.rfc,ctx.direction);
  const sb=getSupabase();
- const {data:entity,error:entityError}=await sb.from('legal_entities').select('id,rfc').eq('organization_id',ctx.organizationId).eq('id',ctx.legalEntityId).single();
- if(entityError||entity?.rfc!==ctx.rfc)throw new Error('La empresa cambió o ya no está disponible; vuelve a abrir la importación.');
+ if(ctx.prefetchedEntityRfc!==undefined){
+  if(ctx.prefetchedEntityRfc.trim().toUpperCase()!==ctx.rfc.trim().toUpperCase())throw new Error('La empresa cambió o ya no está disponible; vuelve a abrir la importación.');
+ }else{
+  const {data:entity,error:entityError}=await sb.from('legal_entities').select('id,rfc').eq('organization_id',ctx.organizationId).eq('id',ctx.legalEntityId).single();
+  if(entityError||entity?.rfc!==ctx.rfc)throw new Error('La empresa cambió o ya no está disponible; vuelve a abrir la importación.');
+ }
  const lookupForEntity=async(entityId:string)=>{
   let query=sb.from('cfdi_documents').select('id,legal_entity_id,xml_hash').eq('organization_id',ctx.organizationId).eq('legal_entity_id',entityId).eq('uuid',cfdi.uuid);
   const {data,error}=await query.maybeSingle();
@@ -214,7 +231,10 @@ export async function savePreparedInvoice(prepared:PreparedInvoice,ctx:InvoiceIm
  let dualProjected=false;
  let counterpartyEntityId:string|undefined;
  const counterpartyRfc = ctx.direction==='issued'?cfdi.receiver_rfc:cfdi.issuer_rfc;
- const sibling = await buscarEntidadContraparte(sb,ctx.organizationId,ctx.legalEntityId,counterpartyRfc).catch(()=>null);
+ const rfcContraparteNorm = counterpartyRfc.trim().toUpperCase();
+ const sibling = ctx.prefetchedSiblingByRfc
+  ? (ctx.prefetchedSiblingByRfc[rfcContraparteNorm] ?? null)
+  : await buscarEntidadContraparte(sb,ctx.organizationId,ctx.legalEntityId,counterpartyRfc).catch(()=>null);
  if(sibling){
   const oppositeDir: 'issued'|'received' = ctx.direction==='issued'?'received':'issued';
   const siblingPath = `${ctx.organizationId}/${sibling.id}/${cfdi.xml_hash}.xml`;

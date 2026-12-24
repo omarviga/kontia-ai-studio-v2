@@ -30,6 +30,10 @@ import {
   verificarVinculoParaFecha,
 } from '@/kontia/services/contabilidad/bloqueoSinVinculo';
 import type { VinculoFlujo } from '@/kontia/services/contabilidad/resolverCorrespondencia';
+import {
+  conCompatSatPolizaType,
+  sinCampoSatPolizaType,
+} from '@/kontia/services/contabilidad/journalPolizaCompat';
 import type {
   BankTransaction,
   CfdiDocument,
@@ -450,7 +454,7 @@ export async function crearMatchManual(params: {
     .limit(1);
   const entryNumber = Number(ultimo?.[0]?.entry_number ?? 0) + 1;
 
-  const { error: errEntry } = await sb.from('journal_entries').insert({
+  const payloadEntry = {
     id: entryId,
     organization_id: params.organizationId,
     legal_entity_id: params.legalEntityId,
@@ -463,7 +467,11 @@ export async function crearMatchManual(params: {
     status: 'draft',
     reconciliation_match_id: matchId,
     created_by: userId,
-  });
+  };
+  const { error: errEntry } = await conCompatSatPolizaType(
+    () => sb.from('journal_entries').insert(payloadEntry),
+    () => sb.from('journal_entries').insert(sinCampoSatPolizaType(payloadEntry)),
+  );
   if (errEntry) throw new Error(`Creando la póliza manual: ${errEntry.message}`);
 
   const lineas = (poliza.lines ?? [])

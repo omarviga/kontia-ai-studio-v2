@@ -24,6 +24,8 @@ import {
 } from "../../lib/limitesImportacion";
 import { extraerXmlDeZip } from "../../lib/zipImport";
 import { invalidarTrasImportarCfdi } from "../../lib/invalidarCfdi";
+import { ejecutarEnCola } from "../../lib/colaConcurrencia";
+import { getSupabase } from "../../lib/supabase";
 import {
   detectarTipoCfdi,
   enrutarYGuardarCfdiXml,
@@ -35,6 +37,8 @@ import {
   detectarDuplicadosLote,
   type ItemParaDetectarDuplicado,
 } from "../../services/xml/detectarDuplicadosLote";
+
+const ENCODER_UTF8 = new TextEncoder();
 
 type Row = {
   name: string;
@@ -145,124 +149,161 @@ export function InvoiceImportPanel({
     const signal = abortRef.current.signal;
     const next: Row[] = [];
     try {
-      const xmls: Array<{ name: string; xml: string }> = [];
-      for (const file of files) {
-        if (/\.zip$/i.test(file.name)) {
-          try {
-            const bytes = new Uint8Array(await file.arrayBuffer());
-            if (bytes.length > MAX_BYTES_ZIP)
-              throw new Error(`ZIP mayor a ${Math.round(MAX_BYTES_ZIP / 1024 / 1024)} MB`);
-            const extraidos = extraerXmlDeZip(bytes);
-            xmls.push(...extraidos);
-            if (extraidos.length === 0)
-              next.push({ name: file.name, error: "El ZIP no contiene archivos .xml" });
-          } catch (e) {
-            next.push({ name: file.name, error: `ZIP inválido: ${(e as Error).message}` });
+      const xmls: Array<{ name: string; xml: string; byteLength: number }> = [];
+      const lecturas = await ejecutarEnCola(
+        files,
+        { concurrencia: 8, signal },
+        async (file) => {
+          if (/\.zip$/i.test(file.name)) {
+            try {
+              const bytes = new Uint8Array(await file.arrayBuffer());
+              if (bytes.length > MAX_BYTES_ZIP)
+                throw new Error(`ZIP mayor a ${Math.round(MAX_BYTES_ZIP / 1024 / 1024)} MB`);
+              const extraidos = extraerXmlDeZip(bytes);
+              if (extraidos.length === 0) {
+                return {
+                  xmls: [] as Array<{ name: string; xml: string; byteLength: number }>,
+                  errorRow: { name: file.name, error: "El ZIP no contiene archivos .xml" } as Row,
+                };
+              }
+              return {
+                xmls: extraidos.map((x) => ({
+                  name: x.name,
+                  xml: x.xml,
+                  byteLength: x.byteLength ?? ENCODER_UTF8.encode(x.xml).length,
+                })),
+                errorRow: null as Row | null,
+              };
+            } catch (e) {
+              return {
+                xmls: [] as Array<{ name: string; xml: string; byteLength: number }>,
+                errorRow: { name: file.name, error: `ZIP inválido: ${(e as Error).message}` } as Row,
+              };
+            }
           }
-          continue;
-        }
-        try {
-          if (!file.size || file.size > MAX_BYTES_ARCHIVO)
-            throw new Error(
-              `Archivo vacío o mayor a ${Math.round(MAX_BYTES_ARCHIVO / 1024 / 1024)} MB`,
-            );
-          xmls.push({ name: file.name, xml: await readInvoiceXml(file) });
-        } catch (e) {
-          next.push({ name: file.name, error: (e as Error).message });
-        }
+          try {
+            if (!file.size || file.size > MAX_BYTES_ARCHIVO)
+              throw new Error(
+                `Archivo vacío o mayor a ${Math.round(MAX_BYTES_ARCHIVO / 1024 / 1024)} MB`,
+              );
+            const xml = await readInvoiceXml(file);
+            return {
+              xmls: [{ name: file.name, xml, byteLength: file.size }],
+              errorRow: null as Row | null,
+            };
+          } catch (e) {
+            return {
+              xmls: [] as Array<{ name: string; xml: string; byteLength: number }>,
+              errorRow: { name: file.name, error: (e as Error).message } as Row,
+            };
+          }
+        },
+      );
+
+      for (const lec of lecturas) {
+        if (!lec) continue;
+        if (lec.errorRow) next.push(lec.errorRow);
+        if (lec.xmls.length > 0) xmls.push(...lec.xmls);
       }
 
-      const rechazo = validarLote(xmls.map((x) => ({ size: x.xml.length })));
+      const rechazo = validarLote(xmls.map((x) => ({ size: x.byteLength })));
       if (rechazo) {
         setRows([{ name: "Selección", error: rechazo }]);
         return;
       }
 
-      const CONC_PREP = 4;
       setProgreso({ hechos: 0, total: xmls.length });
-      const preparados: Row[] = new Array(xmls.length);
-      for (let k = 0; k < xmls.length; k += CONC_PREP) {
-        if (signal.aborted) break;
-        await Promise.all(
-          xmls.slice(k, k + CONC_PREP).map(async ({ name, xml }, j) => {
-            const i = k + j;
-            const invalido = validarArchivo(name, new TextEncoder().encode(xml).length);
-            if (invalido) {
-              preparados[i] = { name, error: invalido };
-              return;
+      let ultimoProgresoMs = 0;
+      const preparados = await ejecutarEnCola(
+        xmls,
+        {
+          concurrencia: 8,
+          signal,
+          cederCada: 16,
+          onAvance: (hechos, total) => {
+            const ahora = performance.now();
+            if (alive.current && (hechos === total || ahora - ultimoProgresoMs >= 80)) {
+              ultimoProgresoMs = ahora;
+              setProgreso({ hechos, total });
             }
-            try {
-              const tipoCfdi = detectarTipoCfdi(xml);
-              if (tipoCfdi === "P" || esComplementoDePago(xml)) {
-                const rep = await parseREP(xml);
-                const rfcNorm = rfc.trim().toUpperCase();
-                const emisorRep = rep.issuer_rfc.trim().toUpperCase();
-                const receptorRep = rep.receiver_rfc.trim().toUpperCase();
-                const dirRep: "issued" | "received" =
-                  direction === "auto"
-                    ? emisorRep === rfcNorm
-                      ? "issued"
-                      : receptorRep === rfcNorm
-                        ? "received"
-                        : (() => {
-                            throw new Error(`El REP no corresponde al RFC ${rfcNorm}.`);
-                          })()
-                    : direction;
-                const rfcEsperado = dirRep === "issued" ? emisorRep : receptorRep;
-                if (rfcEsperado !== rfcNorm) {
-                  throw new Error(
-                    `El RFC ${dirRep === "issued" ? "emisor" : "receptor"} del REP no corresponde a la empresa seleccionada.`,
-                  );
-                }
-                preparados[i] = {
-                  name,
-                  uuid: rep.uuid.toUpperCase(),
-                  xmlHash: rep.xml_hash,
-                  rep,
-                  tipoCfdi: "P",
-                  resolvedDirection: dirRep,
-                };
-              } else if (tipoCfdi === "N" || tipoCfdi === "T") {
-                const paper = parseInvoicePaperXml(xml);
-                const dirXml =
-                  tipoCfdi === "N" || direction === "auto"
-                    ? detectarDireccionXml(xml, rfc)
-                    : direction;
-                preparados[i] = {
-                  name,
-                  uuid: paper.uuid.toUpperCase(),
-                  xmlHash: sha256Hex(xml),
-                  rawDfnXml: xml,
-                  tipoCfdi,
-                  resolvedDirection: dirXml,
-                  advertencias: [
-                    tipoCfdi === "N"
-                      ? "Se enviará al Buzón Inteligente DFN (Nómina)."
-                      : "Se enviará al Buzón Inteligente DFN (Traslado / Carta Porte).",
-                  ],
-                };
-              } else {
-                const dirXml = direction === "auto" ? detectarDireccionXml(xml, rfc) : direction;
-                const prepared = await prepareInvoiceXml(name, xml, rfc, dirXml);
-                preparados[i] = {
-                  name,
-                  uuid: prepared.cfdi.uuid.toUpperCase(),
-                  xmlHash: prepared.cfdi.xml_hash,
-                  prepared,
-                  tipoCfdi,
-                  resolvedDirection: dirXml,
-                  advertencias: prepared.advertencias,
-                };
+          },
+        },
+        async ({ name, xml, byteLength }): Promise<Row> => {
+          const invalido = validarArchivo(name, byteLength);
+          if (invalido) {
+            return { name, error: invalido };
+          }
+          try {
+            const tipoCfdi = detectarTipoCfdi(xml);
+            if (tipoCfdi === "P" || esComplementoDePago(xml)) {
+              const rep = await parseREP(xml);
+              const rfcNorm = rfc.trim().toUpperCase();
+              const emisorRep = rep.issuer_rfc.trim().toUpperCase();
+              const receptorRep = rep.receiver_rfc.trim().toUpperCase();
+              const dirRep: "issued" | "received" =
+                direction === "auto"
+                  ? emisorRep === rfcNorm
+                    ? "issued"
+                    : receptorRep === rfcNorm
+                      ? "received"
+                      : (() => {
+                          throw new Error(`El REP no corresponde al RFC ${rfcNorm}.`);
+                        })()
+                  : direction;
+              const rfcEsperado = dirRep === "issued" ? emisorRep : receptorRep;
+              if (rfcEsperado !== rfcNorm) {
+                throw new Error(
+                  `El RFC ${dirRep === "issued" ? "emisor" : "receptor"} del REP no corresponde a la empresa seleccionada.`,
+                );
               }
-            } catch (e) {
-              preparados[i] = { name, error: (e as Error).message };
+              return {
+                name,
+                uuid: rep.uuid.toUpperCase(),
+                xmlHash: rep.xml_hash,
+                rep,
+                tipoCfdi: "P",
+                resolvedDirection: dirRep,
+              };
             }
-          }),
-        );
-        if (alive.current)
-          setProgreso({ hechos: Math.min(k + CONC_PREP, xmls.length), total: xmls.length });
+            if (tipoCfdi === "N" || tipoCfdi === "T") {
+              const paper = parseInvoicePaperXml(xml);
+              const dirXml =
+                tipoCfdi === "N" || direction === "auto"
+                  ? detectarDireccionXml(xml, rfc)
+                  : direction;
+              return {
+                name,
+                uuid: paper.uuid.toUpperCase(),
+                xmlHash: sha256Hex(xml),
+                rawDfnXml: xml,
+                tipoCfdi,
+                resolvedDirection: dirXml,
+                advertencias: [
+                  tipoCfdi === "N"
+                    ? "Se enviará al Buzón Inteligente DFN (Nómina)."
+                    : "Se enviará al Buzón Inteligente DFN (Traslado / Carta Porte).",
+                ],
+              };
+            }
+            const dirXml = direction === "auto" ? detectarDireccionXml(xml, rfc) : direction;
+            const prepared = await prepareInvoiceXml(name, xml, rfc, dirXml, byteLength);
+            return {
+              name,
+              uuid: prepared.cfdi.uuid.toUpperCase(),
+              xmlHash: prepared.cfdi.xml_hash,
+              prepared,
+              tipoCfdi,
+              resolvedDirection: dirXml,
+              advertencias: prepared.advertencias,
+            };
+          } catch (e) {
+            return { name, error: (e as Error).message };
+          }
+        },
+      );
+      for (const p of preparados) {
+        if (p) next.push(p);
       }
-      next.push(...preparados.filter(Boolean));
 
       // Verificar duplicados contra el servidor (UUID y hash XML) y dentro del mismo lote.
       if (!signal.aborted && org && entity) {
@@ -338,141 +379,170 @@ export function InvoiceImportPanel({
             r.status !== "repaired",
         );
       setProgreso({ hechos: 0, total: pendientes.length });
-      const CONCURRENCIA = 5;
-      let hechos = 0;
-      for (let k = 0; k < pendientes.length; k += CONCURRENCIA) {
-        if (!alive.current || signal.aborted) break;
-        await Promise.all(
-          pendientes.slice(k, k + CONCURRENCIA).map(async ({ r, i }) => {
-            try {
-              if (r.rep) {
-                const repResult = await requestDeadline(
-                  () => importarRep(r.rep!, { organizationId: org, legalEntityId: entity }),
-                  {
-                    timeoutMs: 30000,
-                    signal,
-                    timeoutMessage:
-                      "El complemento de pago no respondió en 30 segundos; reinténtalo.",
-                  },
-                );
-                importadas++;
-                porDestino.rep++;
-                const advertencias = [
-                  ...(repResult.advertencias ?? []),
-                  ...(repResult.sin_relacionar?.length
-                    ? [
-                        `Importado sin relacionar: ${repResult.sin_relacionar.length} factura(s) relacionada(s) aún no están importadas; el pago se resolverá al importarlas.`,
-                      ]
-                    : []),
-                ];
-                if (alive.current)
-                  setRows((old) =>
-                    old.map((rr, j) =>
-                      j === i ? { ...rr, error: undefined, status: "imported", advertencias } : rr,
-                    ),
-                  );
-              } else if (r.rawDfnXml) {
-                const routed = await requestDeadline(
-                  () =>
-                    enrutarYGuardarCfdiXml(r.name, r.rawDfnXml!, {
-                      organizationId: org,
-                      legalEntityId: entity,
-                      userId: user.id,
-                      rfc,
-                      direction: r.resolvedDirection ?? direction,
-                    }),
-                  {
-                    timeoutMs: 30000,
-                    signal,
-                    timeoutMessage: "El comprobante no respondió en 30 segundos; reinténtalo.",
-                  },
-                );
-                if (routed.status === "existing") existentes++;
-                else importadas++;
-                if (routed.tipo === "N") porDestino.nomina++;
-                else porDestino.traslado++;
-                if (alive.current) {
-                  setRows((old) =>
-                    old.map((rr, j) =>
-                      j === i
-                        ? {
-                            ...rr,
-                            error: undefined,
-                            status: routed.status,
-                            advertencias: [
-                              ...(rr.advertencias ?? []),
-                              ...(routed.advertencias ?? []),
-                            ],
-                          }
-                        : rr,
-                    ),
-                  );
-                }
-              } else {
-                const dirEfectiva =
-                  r.resolvedDirection ?? (direction === "auto" ? "received" : direction);
-                const result = await requestDeadline(
-                  () =>
-                    savePreparedInvoice(r.prepared!, {
-                      organizationId: org,
-                      legalEntityId: entity,
-                      userId: user.id,
-                      rfc,
-                      direction: dirEfectiva,
-                    }),
-                  {
-                    timeoutMs: 30000,
-                    signal,
-                    timeoutMessage:
-                      "La factura no respondió en 30 segundos; puede no haberse guardado, reinténtala.",
-                  },
-                );
-                if (result.status === "imported") importadas++;
-                else if (result.status === "imported_with_pending") {
-                  parciales++;
-                  porCompletar.add(i);
-                } else existentes++;
-                porDestino.ie++;
-                const extraWarnings = [
-                  ...(result.pendingWarning ? [result.pendingWarning] : []),
-                  ...(result.dualProjected
-                    ? [
-                        "Proyección dual creada: se registró como ingreso y gasto en ambas empresas de la organización.",
-                      ]
-                    : []),
-                  ...(result.dfnWarning ? [result.dfnWarning] : []),
-                ];
-                if (alive.current) {
-                  setRows((old) =>
-                    old.map((rr, j) =>
-                      j === i
-                        ? {
-                            ...rr,
-                            error: undefined,
-                            status: result.status,
-                            advertencias: [...(rr.advertencias ?? []), ...extraWarnings],
-                          }
-                        : rr,
-                    ),
-                  );
-                }
+      // Precarga única de entidad activa y hermanas para evitar N*2 consultas por XML.
+      let prefetchedEntityRfc: string | undefined;
+      let prefetchedSiblingByRfc: Record<string, { id: string; rfc: string }> | undefined;
+      try {
+        const sb = getSupabase();
+        const { data: entidadesOrg } = await sb
+          .from("legal_entities")
+          .select("id, rfc")
+          .eq("organization_id", org);
+        if (Array.isArray(entidadesOrg) && entidadesOrg.length > 0) {
+          const actual = entidadesOrg.find((e) => String(e.id) === entity);
+          if (actual?.rfc) {
+            prefetchedEntityRfc = String(actual.rfc);
+            const mapa: Record<string, { id: string; rfc: string }> = {};
+            for (const e of entidadesOrg) {
+              const idEnt = String(e.id);
+              const rfcEnt = String(e.rfc ?? "").trim().toUpperCase();
+              if (idEnt !== entity && rfcEnt) {
+                mapa[rfcEnt] = { id: idEnt, rfc: rfcEnt };
               }
-            } catch (e) {
-              if (signal.aborted) return;
-              errores++;
-              fallidos.add(i);
-              if (alive.current)
-                setRows((old) =>
-                  old.map((rr, j) =>
-                    j === i ? { ...rr, error: (e as Error).message, status: "error" } : rr,
-                  ),
-                );
             }
-            hechos++;
-            if (alive.current) setProgreso({ hechos, total: pendientes.length });
+            prefetchedSiblingByRfc = mapa;
+          }
+        }
+      } catch {
+        // Fallback silencioso a validación individual dentro de savePreparedInvoice.
+      }
+
+      const actualizacionesPendientes = new Map<
+        number,
+        { error?: string; status?: string; advertenciasExtra?: string[] }
+      >();
+      let hechos = 0;
+      let ultimoFlushMs = performance.now();
+
+      const flushEstado = (forzar = false) => {
+        const ahora = performance.now();
+        if (!alive.current) return;
+        if (!forzar && actualizacionesPendientes.size < 15 && ahora - ultimoFlushMs < 120) {
+          return;
+        }
+        ultimoFlushMs = ahora;
+        setProgreso({ hechos, total: pendientes.length });
+        if (actualizacionesPendientes.size === 0) return;
+        const lote = new Map(actualizacionesPendientes);
+        actualizacionesPendientes.clear();
+        setRows((old) =>
+          old.map((rr, j) => {
+            const patch = lote.get(j);
+            if (!patch) return rr;
+            return {
+              ...rr,
+              error: patch.error,
+              status: patch.status ?? rr.status,
+              advertencias: patch.advertenciasExtra?.length
+                ? [...(rr.advertencias ?? []), ...patch.advertenciasExtra]
+                : rr.advertencias,
+            };
           }),
         );
-      }
+      };
+
+      await ejecutarEnCola(
+        pendientes,
+        { concurrencia: 10, signal },
+        async ({ r, i }) => {
+          try {
+            if (r.rep) {
+              const repResult = await requestDeadline(
+                () => importarRep(r.rep!, { organizationId: org, legalEntityId: entity }),
+                {
+                  timeoutMs: 30000,
+                  signal,
+                  timeoutMessage:
+                    "El complemento de pago no respondió en 30 segundos; reinténtalo.",
+                },
+              );
+              importadas++;
+              porDestino.rep++;
+              const advertenciasExtra = [
+                ...(repResult.advertencias ?? []),
+                ...(repResult.sin_relacionar?.length
+                  ? [
+                      `Importado sin relacionar: ${repResult.sin_relacionar.length} factura(s) relacionada(s) aún no están importadas; el pago se resolverá al importarlas.`,
+                    ]
+                  : []),
+              ];
+              actualizacionesPendientes.set(i, { status: "imported", advertenciasExtra });
+            } else if (r.rawDfnXml) {
+              const routed = await requestDeadline(
+                () =>
+                  enrutarYGuardarCfdiXml(r.name, r.rawDfnXml!, {
+                    organizationId: org,
+                    legalEntityId: entity,
+                    userId: user.id,
+                    rfc,
+                    direction: r.resolvedDirection ?? direction,
+                  }),
+                {
+                  timeoutMs: 30000,
+                  signal,
+                  timeoutMessage: "El comprobante no respondió en 30 segundos; reinténtalo.",
+                },
+              );
+              if (routed.status === "existing") existentes++;
+              else importadas++;
+              if (routed.tipo === "N") porDestino.nomina++;
+              else porDestino.traslado++;
+              actualizacionesPendientes.set(i, {
+                status: routed.status,
+                advertenciasExtra: routed.advertencias ?? [],
+              });
+            } else {
+              const dirEfectiva =
+                r.resolvedDirection ?? (direction === "auto" ? "received" : direction);
+              const result = await requestDeadline(
+                () =>
+                  savePreparedInvoice(r.prepared!, {
+                    organizationId: org,
+                    legalEntityId: entity,
+                    userId: user.id,
+                    rfc,
+                    direction: dirEfectiva,
+                    ...(prefetchedEntityRfc !== undefined ? { prefetchedEntityRfc } : {}),
+                    ...(prefetchedSiblingByRfc !== undefined ? { prefetchedSiblingByRfc } : {}),
+                  }),
+                {
+                  timeoutMs: 30000,
+                  signal,
+                  timeoutMessage:
+                    "La factura no respondió en 30 segundos; puede no haberse guardado, reinténtala.",
+                },
+              );
+              if (result.status === "imported") importadas++;
+              else if (result.status === "imported_with_pending") {
+                parciales++;
+                porCompletar.add(i);
+              } else existentes++;
+              porDestino.ie++;
+              const advertenciasExtra = [
+                ...(result.pendingWarning ? [result.pendingWarning] : []),
+                ...(result.dualProjected
+                  ? [
+                      "Proyección dual creada: se registró como ingreso y gasto en ambas empresas de la organización.",
+                    ]
+                  : []),
+                ...(result.dfnWarning ? [result.dfnWarning] : []),
+              ];
+              actualizacionesPendientes.set(i, { status: result.status, advertenciasExtra });
+            }
+          } catch (e) {
+            if (signal.aborted) return;
+            errores++;
+            fallidos.add(i);
+            actualizacionesPendientes.set(i, {
+              error: (e as Error).message,
+              status: "error",
+            });
+          }
+          hechos++;
+          flushEstado(false);
+        },
+      );
+      flushEstado(true);
       await invalidarTrasImportarCfdi(cache);
       await cache.invalidateQueries({ queryKey: ["rep-followup", org] });
       if (importadas > 0) onImported?.();
