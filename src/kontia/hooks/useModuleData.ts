@@ -227,7 +227,7 @@ export function useModuleData(
             .select('*')
             .eq('legal_entity_id', entidad.id)
             .order('transaction_date', { ascending: false })
-            .limit(500),
+            .limit(1000),
           supabase
             .from('cfdi_documents')
             .select('*')

@@ -48,6 +48,10 @@ import {
   type MovimientoNomina,
 } from '@/kontia/services/nominaService';
 import { parsearNomina20Campos, fechaAISO, type ReciboNomina } from '@/kontia/services/nomina20Campos';
+import {
+  ejecutarFlujoConciliacionNomina,
+  type ResultadoFlujoConciliacionNomina,
+} from '@/kontia/services/nominaConciliacionFlujo';
 
 const dinero = (n: number | null) =>
   n === null || n === undefined
@@ -124,6 +128,7 @@ export function NominaPage() {
     errores: Array<{ numero: number; motivo: string }>;
   } | null>(null);
   const [importando, setImportando] = useState(false);
+  const [resumenFlujo, setResumenFlujo] = useState<ResultadoFlujoConciliacionNomina | null>(null);
 
   const orgId = activeOrganization?.id ?? null;
 
@@ -333,6 +338,36 @@ export function NominaPage() {
     }
   };
 
+  const correrFlujoConciliacion = async () => {
+    if (!orgId || !legalEntityId) return;
+    setImportando(true);
+    setError(null);
+    setAviso(null);
+    setResumenFlujo(null);
+    try {
+      const res = await ejecutarFlujoConciliacionNomina({
+        organizationId: orgId,
+        legalEntityId,
+        ...(user?.id ? { userId: user.id } : {}),
+      });
+      setResumenFlujo(res);
+      if (res.detalles.length === 0) {
+        setAviso(
+          'No se encontraron recibos CFDI Nómina 1.2 vigentes ni dispersiones pendientes para conciliar.'
+        );
+      } else {
+        setAviso(
+          `Flujo completado: ${res.conciliadas} conciliada(s) · ${res.conDiferencia} con diferencia · ${res.sinMovimiento} sin movimiento en banco.`
+        );
+      }
+      await cargar();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setImportando(false);
+    }
+  };
+
   const alternar = async (id: string) => {
     if (abierta === id) {
       setAbierta(null);
@@ -445,6 +480,71 @@ export function NominaPage() {
       {aviso && (
         <div className="mt-4 p-space-sm rounded-lg bg-emerald-500/10 border-l-2 border-emerald-600">
           <p className="font-label-xs text-emerald-800">{aviso}</p>
+        </div>
+      )}
+
+      {/* Acción rápida: ejecutar conciliación completa desde CFDI Nómina 1.2 y dispersiones */}
+      <div className="mt-4 rounded-xl border border-outline-variant bg-surface-container-low p-space-sm flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <p className="font-label-md font-semibold">Conciliación automática de nómina</p>
+          <p className="font-label-xs text-on-surface-variant">
+            Agrupa tus recibos CFDI Nómina 1.2 vigentes por fecha de pago, crea las dispersiones
+            faltantes sin duplicar y las cruza contra los cargos de nómina del banco (±5 días,
+            tolerancia ±$1.00).
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => void correrFlujoConciliacion()}
+          disabled={importando || cargando || !orgId || !legalEntityId}
+          className="px-space-sm py-2 rounded-lg bg-primary text-on-primary font-label-xs font-semibold disabled:opacity-40 shrink-0"
+        >
+          {importando ? 'Conciliando nómina…' : 'Conciliar nómina ahora'}
+        </button>
+      </div>
+
+      {resumenFlujo && resumenFlujo.detalles.length > 0 && (
+        <div className="mt-3 rounded-xl border border-outline-variant overflow-hidden">
+          <div className="px-space-sm py-2 bg-surface-container-high flex items-center justify-between">
+            <p className="font-label-xs uppercase tracking-wider text-on-surface-variant">
+              Resultado de la conciliación ({resumenFlujo.recibosCfdi} CFDI vigentes)
+            </p>
+            <button
+              type="button"
+              onClick={() => setResumenFlujo(null)}
+              className="font-label-xs text-on-surface-variant hover:text-on-surface"
+            >
+              cerrar
+            </button>
+          </div>
+          <div className="divide-y divide-outline-variant">
+            {resumenFlujo.detalles.map((d, idx) => (
+              <div
+                key={`${d.fechaPago}-${d.accion}-${idx}`}
+                className="px-space-sm py-2 flex flex-wrap items-center gap-2 font-label-xs"
+              >
+                <span className="tabular-nums font-semibold">{fechaCorta(d.fechaPago)}</span>
+                <span className="tabular-nums">{dinero(d.total)}</span>
+                {d.recibos > 0 && (
+                  <span className="text-on-surface-variant">{d.recibos} recibo(s)</span>
+                )}
+                {d.montoBanco !== null && (
+                  <span className="text-on-surface-variant">
+                    banco {dinero(d.montoBanco)}
+                  </span>
+                )}
+                <span
+                  className={`px-2 py-0.5 rounded-full ${COLOR_ESTADO[d.estado] ?? ''}`}
+                >
+                  {ETIQUETA_ESTADO[d.estado] ?? d.estado}
+                  {d.diferencia !== null && Math.abs(d.diferencia) > 0.01
+                    ? ` · ${dinero(d.diferencia)}`
+                    : ''}
+                </span>
+                <span className="text-on-surface-variant truncate flex-1">{d.nota}</span>
+              </div>
+            ))}
+          </div>
         </div>
       )}
 
@@ -573,9 +673,15 @@ export function NominaPage() {
         />
       </div>
 
-      {/* Exportación Batch SUA y Dispersión */}
+      {/* Exportación Batch de Nómina y Dispersión (TXT real) */}
       <div className="mt-6">
-        <NominaSuaBatchExport legalEntityId={legalEntityId} />
+        <NominaSuaBatchExport
+          organizationId={orgId}
+          legalEntityId={legalEntityId}
+          empresaRfc={empresaRfc}
+          dispersiones={dispersiones}
+          refreshKey={xmlImportVersion}
+        />
       </div>
 
       {/* Importar */}

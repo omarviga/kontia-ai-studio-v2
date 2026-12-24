@@ -30,12 +30,13 @@ import {requestDeadline} from '../services/requestDeadline';
  *     `accounting_dimensions` existe y está vacía, así que se pasa `[]` en lugar de datos
  *     inventados. Es el último mock que quedaba en una pantalla.
  */
-import { useCallback, useEffect, useState,useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '@/kontia/contexts/AuthContext';
 import { useModuleData } from '@/kontia/hooks/useModuleData';
+import { BANK_UPDATED_EVENT, type BankUpdatedEventDetail } from '@/kontia/hooks/useBankRealtimeSync';
 import { runReconciliation } from '@/kontia/services/reconciliationService';
 import { approveMatch, unlinkMatch } from '@/kontia/services/approveMatch';
-import { getCurrentUser } from '@/kontia/lib/supabase';
+import { getCurrentUser, getSupabase } from '@/kontia/lib/supabase';
 import type {
   BankAccount,
   BankImport,
@@ -55,6 +56,47 @@ export const PERIODO_VACIO: FiscalPeriod = {
   month: new Date().getMonth() + 1,
   status: 'open',
 };
+
+export function claveMesPeriodo(p: Pick<FiscalPeriod, 'fiscal_year' | 'month'>): string {
+  return `${p.fiscal_year}-${String(p.month).padStart(2, '0')}`;
+}
+
+/**
+ * Combina `fiscalPeriods` de BD con cualquier mes `YYYY-MM` presente en
+ * movimientos importados cuyo registro aún no exista en `fiscal_periods`.
+ * Evita que movimientos recién importados queden ocultos bajo "Sin periodo registrado".
+ */
+export function combinarPeriodosDisponibles(
+  fiscalPeriods: FiscalPeriod[],
+  transactions: Pick<BankTransaction, 'transaction_date'>[],
+  organizationId = '',
+  legalEntityId = '',
+): FiscalPeriod[] {
+  const porMes = new Map<string, FiscalPeriod>();
+  for (const p of fiscalPeriods) {
+    porMes.set(claveMesPeriodo(p), p);
+  }
+  for (const tx of transactions) {
+    const ym = String(tx.transaction_date ?? '').slice(0, 7);
+    if (!/^\d{4}-\d{2}$/.test(ym) || porMes.has(ym)) continue;
+    const fiscal_year = Number(ym.slice(0, 4));
+    const month = Number(ym.slice(5, 7));
+    if (!Number.isInteger(fiscal_year) || !Number.isInteger(month) || month < 1 || month > 12) {
+      continue;
+    }
+    porMes.set(ym, {
+      id: `virtual:${ym}`,
+      organization_id: organizationId,
+      legal_entity_id: legalEntityId,
+      fiscal_year,
+      month,
+      status: 'open',
+    });
+  }
+  return [...porMes.values()].sort(
+    (a, b) => b.fiscal_year * 100 + b.month - (a.fiscal_year * 100 + a.month),
+  );
+}
 
 /**
  * Identificador del usuario actual.
@@ -86,33 +128,181 @@ export function useConciliacionShell() {
   }, [datos.bankAccounts, selectedAccount]);
 
   const legalEntity = datos.legalEntity;
-  const [selectedPeriodId,setSelectedPeriodId]=useState('');
-  // Autoselección: por omisión, el período MÁS RECIENTE CON MOVIMIENTOS (no el primero del arreglo).
+  const cuentaActiva: BankAccount | null =
+    (selectedAccount
+      ? datos.bankAccounts.find((a) => a.id === selectedAccount.id)
+      : undefined) ??
+    datos.bankAccounts[0] ??
+    null;
+  const cuentas = datos.bankAccounts;
+
+  const fiscalPeriods = useMemo(
+    () =>
+      combinarPeriodosDisponibles(
+        datos.fiscalPeriods,
+        datos.transactions,
+        activeOrganization?.id ?? '',
+        legalEntity?.id ?? '',
+      ),
+    [datos.fiscalPeriods, datos.transactions, activeOrganization?.id, legalEntity?.id],
+  );
+
+  const [selectedPeriodId, setSelectedPeriodId] = useState('');
+  // Autoselección: por omisión, el período MÁS RECIENTE CON MOVIMIENTOS (priorizando la cuenta activa).
   // Si el usuario elige período manualmente, ya no se vuelve a autoseleccionar.
   const periodoAutoRef = useRef(true);
+  const pendingFocusMonthRef = useRef<string | null>(null);
+  const periodosSincronizadosRef = useRef<Set<string>>(new Set());
+
+  const enfocarMesImportado = useCallback(
+    (months?: string[]) => {
+      const targetYm = [...(months ?? [])]
+        .filter((ym) => /^\d{4}-\d{2}$/.test(ym))
+        .sort((a, b) => b.localeCompare(a))[0];
+      if (!targetYm) return;
+      pendingFocusMonthRef.current = targetYm;
+      const existente = fiscalPeriods.find((p) => claveMesPeriodo(p) === targetYm);
+      if (existente) {
+        pendingFocusMonthRef.current = null;
+        setSelectedPeriodId(String(existente.id));
+      }
+    },
+    [fiscalPeriods],
+  );
+
   useEffect(() => {
-    if (datos.loading || datos.fiscalPeriods.length === 0) return;
-    if (selectedPeriodId && !periodoAutoRef.current) return;
-    const orden = [...datos.fiscalPeriods].sort(
-      (a, b) => b.fiscal_year * 100 + b.month - (a.fiscal_year * 100 + a.month)
+    if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
+    const onBankUpdated = (evt: Event) => {
+      const detail = (evt as CustomEvent<BankUpdatedEventDetail>).detail;
+      if (detail?.organizationId && activeOrganization?.id && detail.organizationId !== activeOrganization.id) return;
+      if (detail?.legalEntityId && legalEntity?.id && detail.legalEntityId !== legalEntity.id) return;
+      if (detail?.months && detail.months.length > 0) {
+        enfocarMesImportado(detail.months);
+      }
+    };
+    window.addEventListener(BANK_UPDATED_EVENT, onBankUpdated);
+    return () => window.removeEventListener(BANK_UPDATED_EVENT, onBankUpdated);
+  }, [activeOrganization?.id, legalEntity?.id, enfocarMesImportado]);
+
+  // Si existen movimientos importados cuyo mes aún no tiene fila en `fiscal_periods`,
+  // intentar crear el periodo real en segundo plano (best-effort, una vez por mes).
+  const reloadDatos = datos.reload;
+  useEffect(() => {
+    if (datos.loading || !activeOrganization?.id || !legalEntity?.id || datos.transactions.length === 0) {
+      return;
+    }
+    let sb: ReturnType<typeof getSupabase> | null = null;
+    try {
+      sb = getSupabase();
+    } catch {
+      return;
+    }
+    if (!sb || typeof sb.rpc !== 'function') return;
+
+    const mesesEnBd = new Set(datos.fiscalPeriods.map((p) => claveMesPeriodo(p)));
+    const faltantes = [
+      ...new Set(
+        datos.transactions
+          .map((t) => String(t.transaction_date ?? '').slice(0, 7))
+          .filter((ym) => /^\d{4}-\d{2}$/.test(ym) && !mesesEnBd.has(ym)),
+      ),
+    ].filter((ym) => {
+      const key = `${legalEntity.id}:${ym}`;
+      if (periodosSincronizadosRef.current.has(key)) return false;
+      periodosSincronizadosRef.current.add(key);
+      return true;
+    });
+
+    if (faltantes.length === 0) return;
+
+    let cancelado = false;
+    void Promise.allSettled(
+      faltantes.map((ym) =>
+        sb!.rpc('get_or_create_fiscal_period', {
+          p_organization_id: activeOrganization.id,
+          p_legal_entity_id: legalEntity.id,
+          p_fecha: `${ym}-01`,
+        }),
+      ),
+    ).then((resultados) => {
+      if (cancelado) return;
+      const algunoCreado = resultados.some(
+        (r) => r.status === 'fulfilled' && !r.value.error,
+      );
+      if (algunoCreado) void reloadDatos();
+    });
+
+    return () => {
+      cancelado = true;
+    };
+  }, [datos.loading, datos.fiscalPeriods, datos.transactions, activeOrganization?.id, legalEntity?.id, reloadDatos]);
+
+  useEffect(() => {
+    if (datos.loading || fiscalPeriods.length === 0) return;
+
+    const pendingYm = pendingFocusMonthRef.current;
+    if (pendingYm) {
+      const match = fiscalPeriods.find((p) => claveMesPeriodo(p) === pendingYm);
+      if (match) {
+        pendingFocusMonthRef.current = null;
+        if (String(match.id) !== selectedPeriodId) {
+          setSelectedPeriodId(String(match.id));
+        }
+        return;
+      }
+    }
+
+    if (selectedPeriodId.startsWith('virtual:')) {
+      const ymVirtual = selectedPeriodId.slice('virtual:'.length);
+      const realMatch = datos.fiscalPeriods.find((p) => claveMesPeriodo(p) === ymVirtual);
+      if (realMatch) {
+        setSelectedPeriodId(String(realMatch.id));
+        return;
+      }
+    }
+
+    const existeSeleccionado = fiscalPeriods.some((p) => String(p.id) === selectedPeriodId);
+    if (existeSeleccionado && !periodoAutoRef.current) return;
+
+    const txsCuenta = cuentaActiva
+      ? (datos.transactions ?? []).filter((t) => t.bank_account_id === cuentaActiva.id)
+      : (datos.transactions ?? []);
+    const mesesCuenta = new Set(
+      txsCuenta.map((t) => String(t.transaction_date ?? '').slice(0, 7)).filter(Boolean),
     );
-    const mesesConMovimiento = new Set(
+    const mesesEntidad = new Set(
       (datos.transactions ?? [])
         .map((t) => String(t.transaction_date ?? '').slice(0, 7))
-        .filter(Boolean)
+        .filter(Boolean),
     );
     const objetivo =
-      orden.find((p) => mesesConMovimiento.has(`${p.fiscal_year}-${String(p.month).padStart(2, '0')}`)) ??
-      orden[0];
+      fiscalPeriods.find((p) => mesesCuenta.has(claveMesPeriodo(p))) ??
+      fiscalPeriods.find((p) => mesesEntidad.has(claveMesPeriodo(p))) ??
+      fiscalPeriods[0];
     if (objetivo && String(objetivo.id) !== selectedPeriodId) {
       setSelectedPeriodId(String(objetivo.id));
     }
-  }, [datos.loading, datos.fiscalPeriods, datos.transactions, selectedPeriodId]);
+  }, [datos.loading, datos.fiscalPeriods, datos.transactions, fiscalPeriods, cuentaActiva, selectedPeriodId]);
+
   const elegirPeriodo = useCallback((id: string) => {
     periodoAutoRef.current = false;
+    pendingFocusMonthRef.current = null;
     setSelectedPeriodId(id);
   }, []);
-  const fiscalPeriod = datos.fiscalPeriods.find(p=>p.id===selectedPeriodId) ?? datos.fiscalPeriods[0] ?? PERIODO_VACIO;
+
+  const seleccionarMes = useCallback(
+    (ym: string) => {
+      const match = fiscalPeriods.find((p) => claveMesPeriodo(p) === ym);
+      if (!match) return;
+      periodoAutoRef.current = false;
+      pendingFocusMonthRef.current = null;
+      setSelectedPeriodId(String(match.id));
+    },
+    [fiscalPeriods],
+  );
+
+  const fiscalPeriod =
+    fiscalPeriods.find((p) => p.id === selectedPeriodId) ?? fiscalPeriods[0] ?? PERIODO_VACIO;
 
   const [journalEntries, setJournalEntries] = useState<JournalEntry[]>([]);
   const [matches, setMatches] = useState<Record<string, ReconciliationMatch>>({});
@@ -141,9 +331,6 @@ export function useConciliacionShell() {
     setToast({ message, type });
     if(!persistent)toastTimer.current=setTimeout(()=>setToast(null),12000);
   }, []);
-
-  const cuentaActiva: BankAccount | null = selectedAccount ?? datos.bankAccounts[0] ?? null;
-  const cuentas = datos.bankAccounts;
 
   /** Corre el motor EN LA BASE y recarga para mostrar lo recién persistido. */
   const runReasoningEngine = useCallback(async () => {
@@ -292,6 +479,7 @@ export function useConciliacionShell() {
     legalEntity,
     cuentaActiva,
     cuentas,
+    fiscalPeriods,
     fiscalPeriod,
     transactions,
     matches,
@@ -308,6 +496,8 @@ export function useConciliacionShell() {
     setEditingJournalEntry,
     setSelectedAccount,
     setSelectedPeriodId: elegirPeriodo,
+    seleccionarMes,
+    enfocarMesImportado,
 
     // modales
     isJournalModalOpen,

@@ -48,6 +48,20 @@ export function ConciliacionPage() {
     () => (s.cuentaActiva ? scopeReconciliation(s.transactions, s.cuentaActiva, s.fiscalPeriod) : []),
     [s.cuentaActiva, s.transactions, s.fiscalPeriod],
   );
+  const periodoActualYm = `${s.fiscalPeriod.fiscal_year}-${String(s.fiscalPeriod.month).padStart(2, '0')}`;
+  const otrosMesesConMovimientos = useMemo(() => {
+    if (!s.cuentaActiva) return [] as Array<{ ym: string; count: number }>;
+    const conteos = new Map<string, number>();
+    for (const tx of s.transactions) {
+      if (tx.bank_account_id !== s.cuentaActiva.id) continue;
+      const ym = String(tx.transaction_date ?? '').slice(0, 7);
+      if (!/^\d{4}-\d{2}$/.test(ym) || ym === periodoActualYm) continue;
+      conteos.set(ym, (conteos.get(ym) ?? 0) + 1);
+    }
+    return [...conteos.entries()]
+      .map(([ym, count]) => ({ ym, count }))
+      .sort((a, b) => b.ym.localeCompare(a.ym));
+  }, [s.cuentaActiva, s.transactions, periodoActualYm]);
   const periodEntries=s.journalEntries.filter(e=>e.legal_entity_id===s.legalEntity?.id&&e.fiscal_period_id===s.fiscalPeriod.id);
   const periodEntriesContabilizadas=periodEntries.filter(e=>e.status==='posted').length;
   // Contar 'draft' explícitamente: una entrada 'reversed' (p. ej. al reabrir período) no es borrador.
@@ -306,8 +320,8 @@ export function ConciliacionPage() {
                   </span>
                 )}
                 <select aria-label="Periodo de conciliación" disabled={s.isProcessing} value={s.fiscalPeriod.id} onChange={e=>{s.setSelectedPeriodId(e.target.value);s.setSelectedTxForDetail(null);}} className="recon-secondary">
-                  {!s.datos.fiscalPeriods.length&&<option value="">Sin periodo registrado</option>}
-                  {s.datos.fiscalPeriods.map(p=><option key={p.id} value={p.id}>{p.fiscal_year}-{String(p.month).padStart(2,'0')} · {p.status==='open'?'Abierto':'Cerrado / restringido'}</option>)}
+                  {!s.fiscalPeriods.length&&<option value="">Sin periodo registrado</option>}
+                  {s.fiscalPeriods.map(p=><option key={p.id} value={p.id}>{p.fiscal_year}-{String(p.month).padStart(2,'0')} · {p.status==='open'?'Abierto':'Cerrado / restringido'}</option>)}
                 </select>
                 <button
                   type="button"
@@ -461,6 +475,40 @@ export function ConciliacionPage() {
                 Hay {confirmadosSinPoliza} match(es) confirmado(s) sin póliza.
               </strong>{' '}
               Abre cada movimiento y usa «Regenerar y contabilizar póliza» para crear y contabilizar su borrador.
+            </div>
+          )}
+
+          {scopedTransactions.length === 0 && otrosMesesConMovimientos.length > 0 && (
+            <div
+              role="status"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-sky-300 bg-sky-50 p-space-md font-body-sm text-sky-950"
+            >
+              <div>
+                <strong className="font-semibold">
+                  No hay movimientos en {periodoActualYm} para {etiquetaActiva}.
+                </strong>{' '}
+                Esta cuenta tiene movimientos importados en{' '}
+                {otrosMesesConMovimientos
+                  .slice(0, 3)
+                  .map((m) => `${m.ym} (${m.count})`)
+                  .join(', ')}
+                .
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {otrosMesesConMovimientos.slice(0, 3).map((m) => (
+                  <button
+                    key={m.ym}
+                    type="button"
+                    onClick={() => {
+                      s.seleccionarMes(m.ym);
+                      s.setSelectedTxForDetail(null);
+                    }}
+                    className="rounded-lg bg-sky-700 px-3 py-1.5 font-label-xs font-semibold text-white hover:bg-sky-800"
+                  >
+                    Ver {m.ym} ({m.count})
+                  </button>
+                ))}
+              </div>
             </div>
           )}
 
@@ -700,6 +748,10 @@ export function ConciliacionPage() {
           onClose={() => s.setIsImporterModalOpen(false)}
           legalEntityId={s.legalEntity.id}
           bankAccountId={s.cuentaActiva.id}
+          onImported={({ months }) => {
+            s.enfocarMesImportado(months);
+            void refrescarTodo();
+          }}
         />
       )}
 

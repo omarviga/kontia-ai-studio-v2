@@ -728,11 +728,15 @@ export async function conciliarDispersion(params: {
   if (error || !disb) throw new Error(`No se encontró la dispersión: ${error?.message}`);
 
   const total = Number(disb.total);
-  const periodo = new Date(String(disb.period_date));
-  const desde = new Date(periodo);
-  desde.setDate(desde.getDate() - tolerancia);
-  const hasta = new Date(periodo);
-  hasta.setDate(hasta.getDate() + tolerancia);
+  const periodoTxt = String(disb.period_date).slice(0, 10);
+  const [py, pm, pd] = periodoTxt.split('-').map((v) => Number.parseInt(v, 10));
+  const baseUtc =
+    Number.isFinite(py) && Number.isFinite(pm) && Number.isFinite(pd)
+      ? Date.UTC(py!, (pm! - 1), pd!)
+      : new Date(String(disb.period_date)).getTime();
+  const diaMs = 24 * 60 * 60 * 1000;
+  const desde = new Date(baseUtc - tolerancia * diaMs);
+  const hasta = new Date(baseUtc + tolerancia * diaMs);
   const iso = (d: Date) => d.toISOString().slice(0, 10);
 
   // Dispersiones que ya tomaron un movimiento: no se puede asignar el mismo cargo a dos.

@@ -8,6 +8,7 @@ export interface BankUpdatedEventDetail {
   legalEntityId?: string | undefined;
   bankAccountId?: string | undefined;
   motivo?: string | undefined;
+  months?: string[] | undefined;
   timestamp: number;
 }
 

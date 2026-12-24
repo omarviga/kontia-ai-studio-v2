@@ -34,6 +34,32 @@ export interface BankImportSummary {
   inserted: number;
   duplicated: number;
   failed: number;
+  importedMonths?: string[];
+}
+
+function extraerMesesMovimientos(transactions: CanonicalTransaction[]): string[] {
+  const set = new Set<string>();
+  for (const tx of transactions) {
+    const ym = String(tx.transaction_date ?? '').slice(0, 7);
+    if (/^\d{4}-\d{2}$/.test(ym)) set.add(ym);
+  }
+  return [...set].sort((a, b) => b.localeCompare(a));
+}
+
+async function asegurarPeriodosFiscalesDeMovimientos(
+  ctx: ImportContext,
+  months: string[]
+): Promise<void> {
+  if (months.length === 0 || typeof supabase.rpc !== 'function') return;
+  await Promise.allSettled(
+    months.map((ym) =>
+      supabase.rpc('get_or_create_fiscal_period', {
+        p_organization_id: ctx.organizationId,
+        p_legal_entity_id: ctx.legalEntityId,
+        p_fecha: `${ym}-01`,
+      })
+    )
+  );
 }
 
 /** Traduce errores de PostgREST a mensajes accionables. */
@@ -65,6 +91,8 @@ export async function importBankTransactions(
 ): Promise<BankImportSummary> {
   const fileHash = computeFileHash(fileContent);
 
+  const importedMonths = extraerMesesMovimientos(parseResult.transactions);
+
   // 1. ¿Ya se importó este mismo archivo antes? (trazabilidad P0-7)
   const existing = await supabase
     .from('bank_imports')
@@ -77,12 +105,14 @@ export async function importBankTransactions(
     .maybeSingle();
 
   if (existing.data?.id) {
+    await asegurarPeriodosFiscalesDeMovimientos(ctx, importedMonths);
     return {
       importId: existing.data.id as string,
       reusedImport: true,
       inserted: 0,
       duplicated: parseResult.transactions.length,
       failed: parseResult.errors.length,
+      importedMonths,
     };
   }
 
@@ -185,12 +215,16 @@ export async function importBankTransactions(
     })
     .eq('id', importId);
 
+  // 6. Asegurar que exista el periodo fiscal en DB para cada mes importado (best-effort)
+  await asegurarPeriodosFiscalesDeMovimientos(ctx, importedMonths);
+
   return {
     importId,
     reusedImport: false,
     inserted: insertedCount,
     duplicated,
     failed: parseResult.errors.length,
+    importedMonths,
   };
 }
 

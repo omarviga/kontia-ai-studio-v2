@@ -13,6 +13,7 @@ import { AuditChainModal } from '@/kontia/components/AuditChainModal';
 import { FileImporterModal } from '@/kontia/components/importer/FileImporterModal';
 import { ShellToast } from '@/kontia/components/ShellToast';
 import { useConciliacionShell } from '@/kontia/hooks/useConciliacionShell';
+import { useBankRealtimeSync } from '@/kontia/hooks/useBankRealtimeSync';
 import { Page, PageHeader } from '@/kontia/components/ui/page';
 import { Alert } from '@/kontia/components/ui/alert';
 import { Button } from '@/kontia/components/ui/button';
@@ -23,6 +24,12 @@ import { useNavigate } from 'react-router-dom';
 export function CuentasPage() {
   const s = useConciliacionShell();
   const navigate = useNavigate();
+  useBankRealtimeSync({
+    organizationId: s.legalEntity?.organization_id,
+    legalEntityId: s.legalEntity?.id,
+    bankAccountId: s.cuentaActiva?.id,
+    onUpdate: () => s.datos.reload(),
+  });
   // Ver/Conciliar deben llevar a la conciliacion de esa cuenta; antes solo
   // cambiaban la seleccion local y el clic no producia ningun cambio visible.
   const irAConciliacion = (acc: Parameters<typeof s.setSelectedAccount>[0]) => {
@@ -110,6 +117,10 @@ export function CuentasPage() {
           onClose={() => s.setIsImporterModalOpen(false)}
           legalEntityId={s.legalEntity.id}
           bankAccountId={s.cuentaActiva.id}
+          onImported={({ months }) => {
+            s.enfocarMesImportado(months);
+            void s.datos.reload();
+          }}
         />
       )}
 

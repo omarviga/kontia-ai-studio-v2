@@ -31,6 +31,12 @@ interface Props {
   onClose: () => void;
   legalEntityId: string;
   bankAccountId: string;
+  onImported?: (detail: {
+    bankAccountId: string;
+    months: string[];
+    inserted: number;
+    duplicated: number;
+  }) => void;
 }
 
 interface FileOutcome {
@@ -83,7 +89,13 @@ function normalizarDescripcion(texto: string): string {
     .trim();
 }
 
-export function FileImporterModal({ isOpen, onClose, legalEntityId, bankAccountId }: Props) {
+export function FileImporterModal({
+  isOpen,
+  onClose,
+  legalEntityId,
+  bankAccountId,
+  onImported,
+}: Props) {
   const { user, activeOrganization, configError } = useAuth();
   const [status, setStatus] = useState<Status>('idle');
   const [message, setMessage] = useState('');
@@ -234,12 +246,20 @@ export function FileImporterModal({ isOpen, onClose, legalEntityId, bankAccountI
               content
             );
 
-            if (!summary.reusedImport && summary.inserted > 0) {
+            if (summary.inserted > 0 || summary.reusedImport || summary.duplicated > 0) {
+              const months = summary.importedMonths ?? [];
               notificarActualizacionBancos({
                 organizationId: activeOrganization.id,
                 legalEntityId,
                 bankAccountId,
                 motivo: 'extracto_csv_importado',
+                months,
+              });
+              onImported?.({
+                bankAccountId,
+                months,
+                inserted: summary.inserted,
+                duplicated: summary.duplicated,
               });
             }
 
@@ -512,12 +532,20 @@ export function FileImporterModal({ isOpen, onClose, legalEntityId, bankAccountI
         previewActual.fileSize,
         previewActual.contenido,
       );
-      if (!summary.reusedImport && summary.inserted > 0) {
+      if (summary.inserted > 0 || summary.reusedImport || summary.duplicated > 0) {
+        const months = summary.importedMonths ?? [];
         notificarActualizacionBancos({
           organizationId: activeOrganization.id,
           legalEntityId,
           bankAccountId,
           motivo: 'extracto_pdf_confirmado',
+          months,
+        });
+        onImported?.({
+          bankAccountId,
+          months,
+          inserted: summary.inserted,
+          duplicated: summary.duplicated,
         });
       }
       const advertencias = actualizado.metadata.advertencias ?? [];
@@ -724,7 +752,7 @@ export function FileImporterModal({ isOpen, onClose, legalEntityId, bankAccountI
                 </thead>
                 <tbody className="divide-y divide-outline-variant/60">
                   {previewActual.rows.map((row) => (
-                    <tr key={row.id}>
+                    <tr key={row.id} className="align-top">
                       <td className="p-1.5">
                         <input
                           type="date"
@@ -735,15 +763,15 @@ export function FileImporterModal({ isOpen, onClose, legalEntityId, bankAccountI
                           className="rounded border border-outline-variant bg-surface px-2 py-1 text-xs"
                         />
                       </td>
-                      <td className="min-w-[280px] p-1.5">
-                        <input
-                          type="text"
+                      <td className="min-w-[300px] p-1.5">
+                        <textarea
+                          rows={2}
                           aria-label="Descripción del movimiento"
                           title={row.description}
                           value={row.description}
                           disabled={confirmandoPdf}
                           onChange={(e) => actualizarFilaPdf(row.id, { description: e.target.value })}
-                          className="w-full rounded border border-outline-variant bg-surface px-2 py-1 text-xs"
+                          className="w-full resize-y rounded border border-outline-variant bg-surface px-2 py-1 text-xs leading-snug"
                         />
                       </td>
                       <td className="p-1.5">
