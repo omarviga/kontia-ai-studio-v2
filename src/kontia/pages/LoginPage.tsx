@@ -69,7 +69,16 @@ export function LoginPage() {
       return;
     }
 
-    navigate('/');
+    let esAdmin = false;
+    try {
+      const { data } = await getSupabase().auth.getUser();
+      esAdmin = Boolean(
+        (data.user?.app_metadata as { kontia_admin?: boolean } | undefined)?.kontia_admin,
+      );
+    } catch {
+      esAdmin = false;
+    }
+    navigate(esAdmin ? '/panel' : '/', { replace: true });
   };
 
   const handleGoogle = async () => {

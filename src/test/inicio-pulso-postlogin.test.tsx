@@ -6,6 +6,7 @@ import { SatOnboardingGate } from "@/kontia/components/SatOnboardingGate";
 
 const authState = vi.hoisted(() => ({
   loading: false,
+  isKontiaAdmin: false,
   activeOrganization: { id: "org-1", name: "Comercio Demo" } as {
     id: string;
     name: string;
@@ -26,6 +27,7 @@ function renderGate() {
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={["/"]}>
         <Routes>
+          <Route path="/panel" element={<div>Consola comercial</div>} />
           <Route element={<SatOnboardingGate />}>
             <Route
               path="/"
@@ -46,6 +48,7 @@ function renderGate() {
 describe("Entrada post-login a Pulso de negocio", () => {
   beforeEach(() => {
     authState.loading = false;
+    authState.isKontiaAdmin = false;
     authState.activeOrganization = { id: "org-1", name: "Comercio Demo" };
     authState.membershipsError = null;
     authState.signOut.mockReset();
@@ -75,5 +78,13 @@ describe("Entrada post-login a Pulso de negocio", () => {
         name: /Tu acceso necesita una organización asignada/i,
       }),
     ).toBeInTheDocument();
+  });
+
+  it("redirige a /panel si es kontia_admin sin organización asignada", () => {
+    authState.activeOrganization = null;
+    authState.isKontiaAdmin = true;
+    renderGate();
+
+    expect(screen.getByText("Consola comercial")).toBeInTheDocument();
   });
 });

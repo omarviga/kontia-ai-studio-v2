@@ -42,6 +42,9 @@ export function AdminShell() {
         </Link>
         <span className="owner-console-label">CONSOLA COMERCIAL</span>
         <div className="owner-admin-session">
+          <Link to="/panel/ventas" className="text-sm font-medium underline-offset-4 hover:underline">
+            Ventas y cobranza
+          </Link>
           <span>
             <ShieldCheck size={15} />Administrador
           </span>
