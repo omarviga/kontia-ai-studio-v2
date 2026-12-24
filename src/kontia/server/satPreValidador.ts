@@ -10,6 +10,10 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { NATURALEZA_POR_TIPO, validarRfc } from "@/kontia/services/anexo24Service";
 import {
+  conCompatSatPolizaType,
+  resolverSatPolizaTypeOpcional,
+} from "@/kontia/services/contabilidad/journalPolizaCompat";
+import {
   prepararPaquete,
   centavosExactos,
   type SnapshotContable,
@@ -1262,14 +1266,26 @@ async function recolectarInputDesdeDb(params: {
       .eq("legal_entity_id", params.legalEntityId)
       .order("account_code")
       .limit(MAX_ITEMS_FALLBACK),
-    sb
-      .from("journal_entries")
-      .select("id, entry_date, entry_number, sat_poliza_type, concept, status")
-      .eq("organization_id", params.organizationId)
-      .eq("legal_entity_id", params.legalEntityId)
-      .gte("entry_date", desde)
-      .lte("entry_date", hasta)
-      .limit(MAX_ITEMS_FALLBACK),
+    conCompatSatPolizaType(
+      () =>
+        sb
+          .from("journal_entries")
+          .select("id, entry_date, entry_number, sat_poliza_type, concept, status")
+          .eq("organization_id", params.organizationId)
+          .eq("legal_entity_id", params.legalEntityId)
+          .gte("entry_date", desde)
+          .lte("entry_date", hasta)
+          .limit(MAX_ITEMS_FALLBACK),
+      () =>
+        sb
+          .from("journal_entries")
+          .select("id, entry_date, entry_number, entry_type, concept, status")
+          .eq("organization_id", params.organizationId)
+          .eq("legal_entity_id", params.legalEntityId)
+          .gte("entry_date", desde)
+          .lte("entry_date", hasta)
+          .limit(MAX_ITEMS_FALLBACK),
+    ),
     sb
       .from("cfdi_documents")
       .select(
@@ -1341,7 +1357,7 @@ async function recolectarInputDesdeDb(params: {
       id: String(p.id),
       entry_date: String(p.entry_date),
       entry_number: Number(p.entry_number ?? 0),
-      sat_poliza_type: p.sat_poliza_type ? String(p.sat_poliza_type) : null,
+      sat_poliza_type: resolverSatPolizaTypeOpcional(p as Record<string, unknown>),
       concept: String(p.concept ?? ""),
       status: String(p.status ?? "draft"),
     })),

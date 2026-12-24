@@ -10,6 +10,8 @@
  * No cambia motores ni consultas: sólo compone páginas que ya existían.
  */
 import { useSearchParams } from 'react-router-dom';
+import { useAuth } from '@/kontia/contexts/AuthContext';
+import { useActiveEntity } from '@/kontia/hooks/useActiveEntity';
 import { DashboardPage } from './DashboardPage';
 import CentroOperacionesPage from './CentroOperacionesPage';
 import InteligenciaPage from './InteligenciaPage';
@@ -23,8 +25,16 @@ const TABS = [
 type TabId = (typeof TABS)[number]['id'];
 
 export default function TableroHubPage() {
+  const { activeOrganization } = useAuth();
+  const { entities } = useActiveEntity(activeOrganization?.id ?? null);
   const [params, setParams] = useSearchParams();
-  const tab = (params.get('tab') as TabId) ?? 'resumen';
+  const tabUrl = params.get('tab') as TabId | null;
+  const tab: TabId = tabUrl && TABS.some((t) => t.id === tabUrl)
+    ? tabUrl
+    : entities.length > 1
+      ? 'empresas'
+      : 'resumen';
+
   return (
     <div className="space-y-4">
       <nav
@@ -32,23 +42,28 @@ export default function TableroHubPage() {
         aria-label="Tablero"
         className="flex flex-wrap gap-1 border-b border-outline-variant"
       >
-        {TABS.map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            role="tab"
-            aria-selected={tab === t.id}
-            onClick={() => setParams({ tab: t.id })}
-            className={
-              'rounded-t-lg px-4 py-2 font-label-sm transition-colors ' +
-              (tab === t.id
-                ? 'border-b-2 border-primary font-semibold text-primary'
-                : 'text-on-surface-variant hover:text-on-surface')
-            }
-          >
-            {t.label}
-          </button>
-        ))}
+        {TABS.map((t) => {
+          const etiqueta = t.id === 'empresas' && entities.length > 1
+            ? `${t.label} (${entities.length})`
+            : t.label;
+          return (
+            <button
+              key={t.id}
+              type="button"
+              role="tab"
+              aria-selected={tab === t.id}
+              onClick={() => setParams({ tab: t.id })}
+              className={
+                'rounded-t-lg px-4 py-2 font-label-sm transition-colors ' +
+                (tab === t.id
+                  ? 'border-b-2 border-primary font-semibold text-primary'
+                  : 'text-on-surface-variant hover:text-on-surface')
+              }
+            >
+              {etiqueta}
+            </button>
+          );
+        })}
       </nav>
       <div role="tabpanel" aria-label={TABS.find((t) => t.id === tab)?.label}>
         {tab === 'resumen' && <DashboardPage />}

@@ -6,9 +6,12 @@
  */
 import { unzipSync } from 'fflate';
 
+const DECODER_UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+
 export interface XmlDeZip {
   name: string;
   xml: string;
+  byteLength?: number;
 }
 
 export function extraerXmlDeZip(bytes: Uint8Array): XmlDeZip[] {
@@ -19,7 +22,8 @@ export function extraerXmlDeZip(bytes: Uint8Array): XmlDeZip[] {
     if (entry.includes('__MACOSX') || entry.split('/').some((s) => s.startsWith('._'))) continue;
     salida.push({
       name: entry.split('/').pop() || entry,
-      xml: new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(content),
+      xml: DECODER_UTF8.decode(content),
+      byteLength: content.byteLength,
     });
   }
   return salida;

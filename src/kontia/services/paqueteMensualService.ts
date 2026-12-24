@@ -12,6 +12,10 @@
  */
 import { getSupabase } from '@/kontia/lib/supabase';
 import {
+  conCompatSatPolizaType,
+  resolverSatPolizaTypeOpcional,
+} from './contabilidad/journalPolizaCompat';
+import {
   calcularIvaSugerido,
   calcularIsrSugerido,
   calcularCoeficienteUtilidad,
@@ -28,7 +32,14 @@ import {
   type CfdiParaDiot,
   type FilaDiot,
 } from './diotService';
-import { prepararPaquete, type ArchivoContable, type SnapshotContable } from './contabilidad/paqueteAnexo24';
+import type * as xmlAnexo24 from './anexo24Service';
+import {
+  prepararPaquete,
+  type ArchivoContable,
+  type OpcionesPaquete,
+  type SnapshotContable,
+  type TipoArchivoSat,
+} from './contabilidad/paqueteAnexo24';
 import { listarObligaciones, resumenObligaciones, type ObligacionRow, type ResumenObligaciones } from './obligacionesService';
 
 export interface PaqueteMensual {
@@ -47,6 +58,11 @@ export interface PaqueteMensual {
   anexo24: { archivos: ArchivoContable[]; errores: string[]; cuentas: number; polizas: number };
   obligaciones: { rows: ObligacionRow[]; resumen: ResumenObligaciones };
   nomina: { estado: string };
+  conciliacionRetIva?: {
+    retenidoDiot: number;
+    retenidoIvaRecibidos: number;
+    obligacionRetIva: number | null;
+  };
   /** true si todas las piezas son del mismo período/entidad y la balanza cuadra. */
   listo: boolean;
   /** Motivos por los que el paquete no está listo (vacío = listo). */
@@ -55,11 +71,102 @@ export interface PaqueteMensual {
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
-/** Un mes YYYY-MM-01..fin para las consultas del período. */
-function rangoMes(anio: number, mes: number): { desde: string; hasta: string } {
+/**
+ * Rango del mes en UTC con límite superior exclusivo (`< inicio del mes siguiente`)
+ * para no excluir CFDI del último día que incluyan hora (`issue_date` timestamp).
+ */
+export function rangoMesPaquete(
+  anio: number,
+  mes: number
+): { desde: string; hasta: string; inicioIso: string; finExclusivoIso: string } {
   const mm = String(mes).padStart(2, '0');
-  const ultimoDia = new Date(anio, mes, 0).getDate();
-  return { desde: `${anio}-${mm}-01`, hasta: `${anio}-${mm}-${String(ultimoDia).padStart(2, '0')}` };
+  const ultimoDia = new Date(Date.UTC(anio, mes, 0)).getUTCDate();
+  const inicioIso = new Date(Date.UTC(anio, mes - 1, 1)).toISOString();
+  const finExclusivoIso = new Date(Date.UTC(anio, mes, 1)).toISOString();
+  return {
+    desde: `${anio}-${mm}-01`,
+    hasta: `${anio}-${mm}-${String(ultimoDia).padStart(2, '0')}`,
+    inicioIso,
+    finExclusivoIso,
+  };
+}
+
+/**
+ * Filtra únicamente los CFDI recibidos por la entidad (`receiver_rfc === rfcEntidad`)
+ * excluyendo facturas emitidas por la propia empresa antes de construir la DIOT.
+ */
+export function filtrarCfdisRecibidosParaDiot<
+  T extends { issuer_rfc?: unknown; receiver_rfc?: unknown }
+>(cfdis: T[], rfcEntidad: string): T[] {
+  const rfcPropio = String(rfcEntidad ?? '').trim().toUpperCase();
+  if (!rfcPropio) return [];
+  return cfdis.filter((c) => {
+    const receptor = String(c.receiver_rfc ?? '').trim().toUpperCase();
+    const emisor = String(c.issuer_rfc ?? '').trim().toUpperCase();
+    return receptor === rfcPropio && emisor !== rfcPropio;
+  });
+}
+
+/**
+ * Concilia el IVA retenido a proveedores reportado en la DIOT (campo 48) contra:
+ *   1. La suma de `ret_iva` en CFDI recibidos tipo I vigentes del período.
+ *   2. El importe de la obligación `retenciones_iva` (si existe presentada o calculada).
+ *
+ * NO se compara contra `iva.retenidoCentavos`, ya que esa cuenta representa el
+ * IVA que los clientes le retuvieron a la empresa (activo acreditable opuesto).
+ */
+export function conciliarRetencionIvaDiot(params: {
+  diotFilas: Array<{ retIvaRetenido?: number }>;
+  cfdisRecibidos: Array<{ cfdi_type?: unknown; sat_status?: unknown; ret_iva?: unknown }>;
+  obligaciones: Array<{
+    obligationKey: string;
+    presentedAmount?: number | string | null;
+    calculatedAmount?: number | string | null;
+  }>;
+}): {
+  retenidoDiot: number;
+  retenidoIvaRecibidos: number;
+  obligacionRetIva: number | null;
+  razones: string[];
+} {
+  const retenidoDiot = r2(
+    params.diotFilas.reduce((s, f) => s + Number(f.retIvaRetenido ?? 0), 0)
+  );
+  const retenidoIvaRecibidos = r2(
+    params.cfdisRecibidos
+      .filter(
+        (c) =>
+          String(c.cfdi_type ?? '').trim().toUpperCase() === 'I' &&
+          String(c.sat_status ?? '').trim().toLowerCase() === 'vigente'
+      )
+      .reduce((s, c) => s + Number(c.ret_iva ?? 0), 0)
+  );
+  const obRetIva = params.obligaciones.find((o) => o.obligationKey === 'retenciones_iva');
+  const montoObRaw =
+    obRetIva && obRetIva.presentedAmount !== null && obRetIva.presentedAmount !== undefined && obRetIva.presentedAmount !== ''
+      ? obRetIva.presentedAmount
+      : obRetIva && obRetIva.calculatedAmount !== null && obRetIva.calculatedAmount !== undefined && obRetIva.calculatedAmount !== ''
+        ? obRetIva.calculatedAmount
+        : null;
+  const obligacionRetIva = montoObRaw === null ? null : r2(Number(montoObRaw));
+
+  // La DIOT exige pesos enteros por RFC (CFF art. 20, función `entero` de diotService),
+  // por lo que cada fila puede diferir hasta ±$0.50 respecto al importe exacto en centavos.
+  const tolerancia =
+    params.diotFilas.length > 0 ? Math.max(0.5, params.diotFilas.length * 0.5) + 0.01 : 0.01;
+
+  const razones: string[] = [];
+  if (Math.abs(retenidoDiot - retenidoIvaRecibidos) > tolerancia) {
+    razones.push(
+      `La retención de IVA no coincide: DIOT ${retenidoDiot.toFixed(2)} vs CFDI recibidos vigentes ${retenidoIvaRecibidos.toFixed(2)}.`
+    );
+  }
+  if (obligacionRetIva !== null && Math.abs(retenidoDiot - obligacionRetIva) > tolerancia) {
+    razones.push(
+      `La retención de IVA no coincide: DIOT ${retenidoDiot.toFixed(2)} vs obligación retenciones_iva ${obligacionRetIva.toFixed(2)}.`
+    );
+  }
+  return { retenidoDiot, retenidoIvaRecibidos, obligacionRetIva, razones };
 }
 
 export async function cargarPaqueteMensual(entrada: {
@@ -67,14 +174,32 @@ export async function cargarPaqueteMensual(entrada: {
   legalEntityId: string;
   anio: number;
   mes: number;
+  /** Tipos de archivo Anexo 24 a generar (por defecto `['CT', 'BN']`). */
+  tiposAnexo24?: TipoArchivoSat[];
+  /** Tipo de solicitud del SAT para `PL`/`XC`/`XF` (`AF`, `FC`, `DE`, `CO`). */
+  tipoSolicitud?: xmlAnexo24.TipoSolicitud;
   /** Número de orden de la solicitud del SAT (el que asigna el portal). */
   numOrden?: string;
+  /** Número de trámite para solicitudes `DE`/`CO`. */
+  numTramite?: string;
+  /** Fecha de modificación para balanza complementaria (`BC`). */
+  fechaModificacion?: string;
   /** Coeficiente de utilidad capturado a mano por el contador (si no hay año anterior). */
   coeficienteAjustado?: number;
 }): Promise<PaqueteMensual> {
   const sb = getSupabase();
-  const { organizationId, legalEntityId, anio, mes, numOrden } = entrada;
-  const { desde, hasta } = rangoMes(anio, mes);
+  const {
+    organizationId,
+    legalEntityId,
+    anio,
+    mes,
+    numOrden,
+    numTramite,
+    fechaModificacion,
+    tipoSolicitud,
+    tiposAnexo24,
+  } = entrada;
+  const { hasta, inicioIso, finExclusivoIso } = rangoMesPaquete(anio, mes);
   const razones: string[] = [];
 
   // 1. Entidad y período (la misma fuente para todas las piezas).
@@ -96,17 +221,28 @@ export async function cargarPaqueteMensual(entrada: {
   // 2. Balanza del período: pólizas contabilizadas + sus partidas + cuentas.
   const [{ data: polizas }, { data: cuentas }] = await Promise.all([
     periodo
-      ? sb
-          .from('journal_entries')
-          .select('id, entry_date, entry_number, sat_poliza_type, concept, status')
-          .eq('organization_id', organizationId)
-          .eq('legal_entity_id', legalEntityId)
-          .eq('fiscal_period_id', String(periodo.id))
-          .eq('status', 'posted')
-      : Promise.resolve({ data: [] as Array<Record<string, unknown>> }),
+      ? conCompatSatPolizaType(
+          () =>
+            sb
+              .from('journal_entries')
+              .select('id, entry_date, entry_number, sat_poliza_type, concept, status')
+              .eq('organization_id', organizationId)
+              .eq('legal_entity_id', legalEntityId)
+              .eq('fiscal_period_id', String(periodo.id))
+              .eq('status', 'posted'),
+          () =>
+            sb
+              .from('journal_entries')
+              .select('id, entry_date, entry_number, entry_type, concept, status')
+              .eq('organization_id', organizationId)
+              .eq('legal_entity_id', legalEntityId)
+              .eq('fiscal_period_id', String(periodo.id))
+              .eq('status', 'posted'),
+        )
+      : Promise.resolve({ data: [] as Array<Record<string, unknown>>, error: null }),
     sb
       .from('chart_of_accounts')
-      .select('id, account_code, account_name, account_type, sat_grouping_code, tax_role, is_active')
+      .select('id, account_code, account_name, account_type, sat_grouping_code, tax_role, is_active, parent_account_id')
       .eq('organization_id', organizationId)
       .eq('legal_entity_id', legalEntityId),
   ]);
@@ -114,7 +250,7 @@ export async function cargarPaqueteMensual(entrada: {
   const { data: lineas } = polizaIds.length
     ? await sb
         .from('journal_lines')
-        .select('journal_entry_id, line_number, account_id, debit, credit, concept')
+        .select('journal_entry_id, line_number, account_id, debit, credit, concept, uuid_cfdi, rfc')
         .in('journal_entry_id', polizaIds)
     : { data: [] as Array<Record<string, unknown>> };
 
@@ -147,32 +283,31 @@ export async function cargarPaqueteMensual(entrada: {
     razones.push(`La balanza no cuadra: debe ${totalDebe.toFixed(2)} vs haber ${totalHaber.toFixed(2)}.`);
   }
 
-  // 3. CFDI del período (los recibidos alimentan la DIOT; todos, los importes).
+  // 3. CFDI del período (rango UTC exclusivo para incluir todo el último día del mes).
   const { data: cfdis } = await sb
     .from('cfdi_documents')
-    .select('uuid, cfdi_type, sat_status, issue_date, issuer_rfc, issuer_name, receiver_rfc, subtotal_amount, discount_amount, ieps_amount, iva_base, iva_amount, ret_iva, ret_isr, total_amount, currency, payment_method')
+    .select('uuid, cfdi_type, sat_status, issue_date, issuer_rfc, issuer_name, receiver_rfc, subtotal_amount, discount_amount, ieps_amount, iva_base, iva_amount, ret_iva, ret_isr, total_amount, currency, payment_method, payment_form')
     .eq('organization_id', organizationId)
     .eq('legal_entity_id', legalEntityId)
-    .gte('issue_date', desde)
-    .lte('issue_date', hasta);
+    .gte('issue_date', inicioIso)
+    .lt('issue_date', finExclusivoIso);
 
-  const paraDiot: CfdiParaDiot[] = (cfdis ?? [])
-    .filter((c) => String(c.receiver_rfc ?? '') !== '' || true) // se filtra abajo por emisor/receptor
-    .map((c) => ({
-      uuid: String(c.uuid),
-      tipo: String(c.cfdi_type ?? ''),
-      estatusSat: String(c.sat_status ?? ''),
-      fecha: String(c.issue_date ?? '').slice(0, 10),
-      emisorRfc: String(c.issuer_rfc ?? ''),
-      emisorNombre: String(c.issuer_name ?? ''),
-      subtotal: Number(c.subtotal_amount ?? 0),
-      descuento: Number(c.discount_amount ?? 0),
-      ieps: Number(c.ieps_amount ?? 0),
-      ivaBase: c.iva_base == null ? undefined : Number(c.iva_base),
-      iva: Number(c.iva_amount ?? 0),
-      retencionIva: Number(c.ret_iva ?? 0),
-      retencionIsr: Number(c.ret_isr ?? 0),
-    }));
+  const cfdisRecibidos = filtrarCfdisRecibidosParaDiot(cfdis ?? [], String(entidad.rfc ?? ''));
+  const paraDiot: CfdiParaDiot[] = cfdisRecibidos.map((c) => ({
+    uuid: String(c.uuid),
+    tipo: String(c.cfdi_type ?? ''),
+    estatusSat: String(c.sat_status ?? ''),
+    fecha: String(c.issue_date ?? '').slice(0, 10),
+    emisorRfc: String(c.issuer_rfc ?? ''),
+    emisorNombre: String(c.issuer_name ?? ''),
+    subtotal: Number(c.subtotal_amount ?? 0),
+    descuento: Number(c.discount_amount ?? 0),
+    ieps: Number(c.ieps_amount ?? 0),
+    ivaBase: c.iva_base == null ? undefined : Number(c.iva_base),
+    iva: Number(c.iva_amount ?? 0),
+    retencionIva: Number(c.ret_iva ?? 0),
+    retencionIsr: Number(c.ret_isr ?? 0),
+  }));
 
   // 4. Declaración: IVA desde la balanza + saldo a favor del mes anterior + ISR.
   // El saldo a favor del mes anterior se acredita en este mes (primer mes: 0).
@@ -236,7 +371,7 @@ export async function cargarPaqueteMensual(entrada: {
   const diotResumen = resumenDiot(diotFilas);
   const diotValidacion = validarArchivoDiot(diotFilas);
 
-  // 6. Anexo 24: los archivos CT/BN/BC desde el snapshot.
+  // 6. Anexo 24: genera los tipos solicitados (CT/BN por defecto; soporta BC/PL/XC/XF).
   const snapshot: SnapshotContable = {
     entity: { id: legalEntityId, organization_id: organizationId, rfc: String(entidad.rfc ?? '') },
     period: `${anio}-${String(mes).padStart(2, '0')}-01`,
@@ -249,40 +384,47 @@ export async function cargarPaqueteMensual(entrada: {
         account_name: String(c.account_name),
         account_type: String(c.account_type ?? ''),
         sat_grouping_code: String(c.sat_grouping_code ?? ''),
+        parent_account_id: c.parent_account_id ? String(c.parent_account_id) : null,
       })),
     // Solo las pólizas contabilizadas (POSTED) van al Anexo 24: un borrador o
     // una póliza aprobada pero no contabilizada NO debe declararse al SAT.
     entries: (polizas ?? [])
       .filter((p) => String((p as { status?: unknown }).status ?? '').toUpperCase() === 'POSTED')
       .map((p) => ({
-      id: String(p.id),
-      entry_date: String(p.entry_date ?? '').slice(0, 10),
-      entry_number: Number(p.entry_number ?? 0),
-      sat_poliza_type: String(p.sat_poliza_type ?? ''),
-      concept: String(p.concept ?? ''),
-      status: String(p.status ?? ''),
-    })),
+        id: String(p.id),
+        entry_date: String(p.entry_date ?? '').slice(0, 10),
+        entry_number: Number(p.entry_number ?? 0),
+        sat_poliza_type: resolverSatPolizaTypeOpcional(p as Record<string, unknown>) ?? '',
+        concept: String(p.concept ?? ''),
+        status: String(p.status ?? ''),
+      })),
     lines: (lineas ?? []).map((l) => ({
       journal_entry_id: String(l.journal_entry_id),
       line_number: Number(l.line_number ?? 0),
       account_id: String(l.account_id),
       debit: String(l.debit ?? '0'),
       credit: String(l.credit ?? '0'),
-      concept: l.concept === null ? undefined : String(l.concept),
+      concept: l.concept === null || l.concept === undefined ? undefined : String(l.concept),
+      uuid_cfdi: l.uuid_cfdi ? String(l.uuid_cfdi) : undefined,
+      rfc: l.rfc ? String(l.rfc) : undefined,
     })),
     cfdis: (cfdis ?? []).map((c) => ({
       uuid: String(c.uuid),
       total_amount: String(c.total_amount ?? '0'),
       issuer_rfc: String(c.issuer_rfc ?? ''),
       receiver_rfc: String(c.receiver_rfc ?? ''),
+      payment_form: c.payment_form ? String(c.payment_form) : undefined,
       currency: String(c.currency ?? 'MXN'),
     })),
   };
-  const anexo = prepararPaquete(snapshot, {
-    tipos: ['CT', 'BN'],
-    tipoSolicitud: 'AF',
+  const opcionesAnexo: OpcionesPaquete = {
+    tipos: tiposAnexo24 && tiposAnexo24.length > 0 ? tiposAnexo24 : ['CT', 'BN'],
+    tipoSolicitud: tipoSolicitud ?? (numOrden ? 'AF' : numTramite ? 'DE' : undefined),
     numOrden,
-  });
+    numTramite,
+    fechaModificacion,
+  };
+  const anexo = prepararPaquete(snapshot, opcionesAnexo);
 
   // 7. Obligaciones del mes (601 y retenciones; la nómina va por su carril).
   const obligaciones = await listarObligaciones({ organizationId, legalEntityId, anio, mes });
@@ -291,14 +433,14 @@ export async function cargarPaqueteMensual(entrada: {
   // 8. Nómina: solo estado y enlace (sin construir nada nuevo, §4.1.6).
   const cfdisNomina = (cfdis ?? []).filter((c) => String(c.cfdi_type ?? '').toUpperCase() === 'N').length;
 
-  // 9. Consistencia: la retención de IVA de la DIOT vs la del cálculo.
-  const retenidoDiot = r2(diotFilas.reduce((s, f) => s + Number(f.retIvaRetenido ?? 0), 0));
-  const retenidoCalculo = r2((iva.retenidoCentavos ?? 0) / 100);
-  if (Math.abs(retenidoDiot - retenidoCalculo) > 0.01) {
-    razones.push(
-      `La retención de IVA no coincide: DIOT ${retenidoDiot.toFixed(2)} vs cálculo ${retenidoCalculo.toFixed(2)}.`
-    );
-  }
+  // 9. Consistencia: IVA retenido a proveedores (DIOT campo 48) vs CFDI recibidos vigentes
+  // y obligación `retenciones_iva` (NO contra `iva.retenidoCentavos`, que es IVA retenido a la empresa).
+  const conciliacionRetIva = conciliarRetencionIvaDiot({
+    diotFilas,
+    cfdisRecibidos,
+    obligaciones,
+  });
+  razones.push(...conciliacionRetIva.razones);
 
   return {
     encabezado: {
@@ -322,6 +464,11 @@ export async function cargarPaqueteMensual(entrada: {
     obligaciones: { rows: obligaciones, resumen: obligacionesResumen },
     nomina: {
       estado: cfdisNomina > 0 ? `${cfdisNomina} CFDI de nómina en el período` : 'Sin CFDI de nómina en el período (Chekador externo)',
+    },
+    conciliacionRetIva: {
+      retenidoDiot: conciliacionRetIva.retenidoDiot,
+      retenidoIvaRecibidos: conciliacionRetIva.retenidoIvaRecibidos,
+      obligacionRetIva: conciliacionRetIva.obligacionRetIva,
     },
     listo: razones.length === 0,
     razones,

@@ -13,6 +13,10 @@
  */
 import { getSupabase } from '@/kontia/lib/supabase';
 import type { CuentaContable, DatosContables, PolizaContable, PartidaContable } from './tipos';
+import {
+  conCompatSatPolizaType,
+  resolverSatPolizaTypeOpcional,
+} from './journalPolizaCompat';
 
 /** Supabase limita cada respuesta: recorrer páginas ordenadas evita reportes truncados. */
 async function todas<T>(consultar: (desde:number,hasta:number)=>PromiseLike<{data:T[]|null;error:{message:string}|null}>):Promise<T[]> {
@@ -25,10 +29,15 @@ export async function cargarDatosContables(legalEntityId: string): Promise<Datos
 
   const [cuentas, polizas] = await Promise.all([
     todas((desde,hasta)=>sb.from('chart_of_accounts').select('id, account_code, account_name, account_type, sat_grouping_code, tax_role, es_efectivo, actividad_flujo, clasificacion_balance').eq('legal_entity_id',legalEntityId).order('account_code').order('id').range(desde,hasta)),
-    todas((desde,hasta)=>sb.from('journal_entries').select('id, entry_date, status, sat_poliza_type, entry_number, concept').eq('legal_entity_id',legalEntityId).order('entry_date').order('id').range(desde,hasta)),
+    todas<Record<string, unknown>>((desde,hasta)=>
+      conCompatSatPolizaType(
+        ()=>sb.from('journal_entries').select('id, entry_date, status, sat_poliza_type, entry_number, concept').eq('legal_entity_id',legalEntityId).order('entry_date').order('id').range(desde,hasta),
+        ()=>sb.from('journal_entries').select('id, entry_date, status, entry_type, entry_number, concept').eq('legal_entity_id',legalEntityId).order('entry_date').order('id').range(desde,hasta),
+      ) as PromiseLike<{data:Record<string, unknown>[]|null;error:{message:string}|null}>,
+    ),
   ]);
 
-  const idsPolizas = (polizas ?? []).map((p) => String(p.id));
+  const idsPolizas = (polizas ?? []).map((p) => String(p['id']));
   const lineasPorPoliza = new Map<
     string,
     PartidaContable[]
@@ -63,13 +72,13 @@ export async function cargarDatosContables(legalEntityId: string): Promise<Datos
   }));
 
   const polizasContables: PolizaContable[] = (polizas ?? []).map((p) => ({
-    id: String(p.id),
-    date: String(p.entry_date),
-    status: String(p.status),
-    satPolizaType: p.sat_poliza_type === null ? null : String(p.sat_poliza_type),
-    entryNumber: Number(p.entry_number ?? 0),
-    concept: String(p.concept ?? ''),
-    lines: lineasPorPoliza.get(String(p.id)) ?? [],
+    id: String(p['id']),
+    date: String(p['entry_date']),
+    status: String(p['status']),
+    satPolizaType: resolverSatPolizaTypeOpcional(p),
+    entryNumber: Number(p['entry_number'] ?? 0),
+    concept: String(p['concept'] ?? ''),
+    lines: lineasPorPoliza.get(String(p['id'])) ?? [],
   }));
 
   return { cuentas: cuentasContables, polizas: polizasContables };

@@ -83,7 +83,8 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { name: "viewport", content: "width=device-width, initial-scale=1" },
       { title: "KONTIA" },
       { name: "description", content: "Plataforma de gestión fiscal y contable para México" },
-      { name: "author", content: "Lovable" },
+      { name: "author", content: "KONTIA" },
+      { name: "referrer", content: "strict-origin-when-cross-origin" },
       { property: "og:title", content: "KONTIA" },
       {
         property: "og:description",
@@ -91,7 +92,6 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
-      { name: "twitter:site", content: "@Lovable" },
     ],
     links: [
       {

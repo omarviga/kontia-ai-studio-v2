@@ -17,6 +17,11 @@ import { SupabaseHealthBadge } from './SupabaseHealthBadge';
 import { NavIcon } from './NavIcon';
 import { iniciarMonitoreo } from '../../services/monitoreoClient';
 import { moduloDeRuta } from '../../services/permisos';
+import {
+  buscarEntidadesPorTexto,
+  buscarModulosYSubmodulos,
+} from '../../lib/navegacionOperativa';
+import { FlujoDiarioBar } from './FlujoDiarioBar';
 
 import {
   Search,
@@ -24,7 +29,6 @@ import {
   X,
   ChevronDown,
   ChevronRight,
-  ArrowUpRight,
   LogOut,
   Command,
   Layers3,
@@ -162,6 +166,12 @@ export function AppShell() {
   const location = useLocation();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [search, setSearch] = useState('');
+  const [seccionesAbiertas, setSeccionesAbiertas] = useState<Record<string, boolean>>({
+    'Operación diaria': true,
+    'Bancos y tesorería': true,
+    'Contabilidad e impuestos': true,
+    Configuración: false,
+  });
   const searchRef = useRef<HTMLInputElement>(null);
   const menuRef = useRef<HTMLButtonElement>(null);
   const sidebarRef = useRef<HTMLElement>(null);
@@ -256,17 +266,12 @@ export function AppShell() {
         : esDetallePago
           ? 'Detalle del pago'
           : secundaria?.label ?? 'Detalle');
-  const normalize = (value: string) =>
-    value
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .toLowerCase();
-  const matches = search.trim()
-    ? allItems.filter((i) => {
-        const q = normalize(search.trim());
-        return normalize(i.label).includes(q) || (i.aliases ?? []).some((a) => normalize(a).includes(q));
-      })
-    : [];
+  const tieneAccesoContable = ['owner', 'admin', 'accountant'].includes(activeRole ?? '');
+  const matches = buscarModulosYSubmodulos(search, allItems, tieneAccesoContable);
+  const matchedEntities = buscarEntidadesPorTexto(search, empresasActivas);
+  const entidadActivaId = activeLegalEntityId ?? empresaActiva ?? '';
+  const entidadActivaObj =
+    empresasActivas.find((e) => e.id === entidadActivaId) ?? empresasActivas[0] ?? null;
   const displayName =
     (user?.user_metadata?.full_name as string | undefined) ?? user?.email ?? 'Usuario';
 
@@ -376,8 +381,14 @@ export function AppShell() {
               );
             return (
               <details
-                key={`${section.title}:${location.pathname}`}
-                open={isActiveSection}
+                key={section.title}
+                open={Boolean(seccionesAbiertas[section.title]) || isActiveSection}
+                onToggle={(e) => {
+                  const abierto = e.currentTarget.open;
+                  setSeccionesAbiertas((prev) =>
+                    prev[section.title] === abierto ? prev : { ...prev, [section.title]: abierto },
+                  );
+                }}
                 className="workspace-section"
               >
                 <summary>
@@ -437,15 +448,21 @@ export function AppShell() {
             <Search size={16} aria-hidden="true" />
             <input
               ref={searchRef}
-              aria-label="Buscar módulo"
+              aria-label="Buscar módulo o RFC"
               type="search"
-              placeholder="Buscar módulo…"
+              placeholder="Buscar módulo o RFC…"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter' && matches[0]) {
-                  navigate(matches[0].to);
-                  setSearch('');
+                if (e.key === 'Enter') {
+                  if (matches[0]) {
+                    navigate(matches[0].to);
+                    setSearch('');
+                  } else if (matchedEntities[0]) {
+                    setEmpresaActiva(matchedEntities[0].id);
+                    setActiveLegalEntity(matchedEntities[0].id);
+                    setSearch('');
+                  }
                 }
               }}
             />
@@ -453,17 +470,43 @@ export function AppShell() {
               <Command size={11} /> K
             </kbd>
             {search.trim() && (
-              <div className="workspace-search-results" aria-label="Resultados de módulos">
-                {matches.length ? (
+              <div className="workspace-search-results" aria-label="Resultados de módulos y RFC">
+                {matchedEntities.length > 0 && (
+                  <div className="mb-1 border-b border-outline-variant/70 pb-1">
+                    <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-on-surface-variant">
+                      Cambiar cliente (RFC)
+                    </div>
+                    {matchedEntities.map((ent) => (
+                      <button
+                        key={ent.id}
+                        type="button"
+                        onClick={() => {
+                          setEmpresaActiva(ent.id);
+                          setActiveLegalEntity(ent.id);
+                          setSearch('');
+                        }}
+                        className="flex w-full items-center justify-between gap-2 rounded-[7px] px-2.5 py-2 text-left text-[12.5px] text-on-surface hover:bg-secondary-container hover:text-primary"
+                      >
+                        <span className="truncate font-medium">
+                          {ent.legal_name ?? ent.rfc}
+                        </span>
+                        <span className="shrink-0 font-mono text-[11px] text-on-surface-variant">
+                          {ent.rfc}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {matches.length > 0 ? (
                   matches.map((item) => (
                     <NavLink key={item.to} to={item.to} onClick={() => setSearch('')}>
                       <span className="truncate">{item.label}</span>
-                      <ArrowUpRight size={14} className="shrink-0" />
+                      <span className="shrink-0 text-[10.5px] text-on-surface-variant">{item.grupo}</span>
                     </NavLink>
                   ))
-                ) : (
-                  <p>No hay módulos con ese nombre.</p>
-                )}
+                ) : matchedEntities.length === 0 ? (
+                  <p>No hay módulos ni clientes con ese criterio.</p>
+                ) : null}
               </div>
             )}
           </div>
@@ -510,6 +553,10 @@ export function AppShell() {
               </span>
             </aside>
           )}
+          <FlujoDiarioBar
+            entidadActiva={entidadActivaObj}
+            totalEmpresas={empresasActivas.length}
+          />
           <ErrorBoundary nombre="este módulo">
             <Suspense fallback={<LoadingState label="Cargando módulo…" />}>
               <Outlet key={`${activeOrganization?.id ?? 'sin-organizacion'}:${activeLegalEntityId ?? 'sin-entidad'}`} />

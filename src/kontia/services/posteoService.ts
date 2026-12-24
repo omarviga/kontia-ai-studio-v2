@@ -43,6 +43,10 @@
  * contabilización por póliza importada. Reintentar devuelve el asiento existente; no duplica.
  */
 import { getSupabase } from '@/kontia/lib/supabase';
+import {
+  conCompatSatPolizaType,
+  sinCampoSatPolizaType,
+} from './contabilidad/journalPolizaCompat';
 import { generarUuid } from '@/kontia/lib/uuid';
 import { registrarDecisionAudit } from './auditDecision';
 import { normalizarNombre } from './contabilidad/catalogoSemilla';
@@ -632,7 +636,7 @@ export async function contabilizarPolizaImportada(params: {
   let ultimoError: string | null = null;
   for (let intento = 0; intento < 3 && !insertada; intento++) {
     const numero = await siguienteNumeroAsiento(poliza.legal_entity_id, entryType);
-    const { error: errInsert } = await sb.from('journal_entries').insert({
+    const payloadEntry = {
       id: entryId,
       organization_id: poliza.organization_id,
       legal_entity_id: poliza.legal_entity_id,
@@ -644,7 +648,11 @@ export async function contabilizarPolizaImportada(params: {
       concept: concepto,
       status: 'draft',
       created_by: userId,
-    });
+    };
+    const { error: errInsert } = await conCompatSatPolizaType(
+      () => sb.from('journal_entries').insert(payloadEntry),
+      () => sb.from('journal_entries').insert(sinCampoSatPolizaType(payloadEntry)),
+    );
     if (!errInsert) {
       insertada = true;
       break;

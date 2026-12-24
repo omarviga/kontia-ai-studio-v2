@@ -43,6 +43,10 @@ import {
   esErrorSinCorrespondencia,
   etiquetaCuentaBancaria,
 } from './contabilidad/bloqueoSinVinculo';
+import {
+  conCompatSatPolizaType,
+  sinCampoSatPolizaType,
+} from './contabilidad/journalPolizaCompat';
 import type {
   BankTransaction,
   CfdiDocument,
@@ -529,7 +533,7 @@ export async function runReconciliation(
       tx.transaction_type === 'credit' ? ('ingreso' as const) : ('egreso' as const);
     numerosPorTipo[entryType] = (numerosPorTipo[entryType] ?? 0) + 1;
 
-    const { error: errEntry } = await supabase.from('journal_entries').insert({
+    const payloadEntry = {
       id: entryId,
       organization_id: req.organizationId,
       legal_entity_id: req.legalEntityId,
@@ -542,7 +546,11 @@ export async function runReconciliation(
       status: 'draft',
       reconciliation_match_id: matchId,
       created_by: req.userId,
-    });
+    };
+    const { error: errEntry } = await conCompatSatPolizaType(
+      () => supabase.from('journal_entries').insert(payloadEntry),
+      () => supabase.from('journal_entries').insert(sinCampoSatPolizaType(payloadEntry)),
+    );
     if (errEntry) throw explain(errEntry, `Creando la póliza del match ${matchId}`);
 
     const filasLinea = lineasValidas.map((l, i) => ({
