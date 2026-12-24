@@ -794,6 +794,12 @@ export async function manejarPeticionVerificacionSat(request: Request): Promise<
     const clienteAuthed = crearClienteUserSupabase(url, anonKey || serviceKey, token);
     sbUser = clienteAuthed;
 
+    if (legalEntityId && !organizationId) {
+      return responderJson(400, {
+        error: "Cuando envías legalEntityId debes indicar también organizationId.",
+      });
+    }
+
     if (organizationId) {
       const { data: membresia, error: errMem } = await clienteAuthed
         .from("memberships")
@@ -804,6 +810,20 @@ export async function manejarPeticionVerificacionSat(request: Request): Promise<
         .maybeSingle();
       if (errMem || !membresia) {
         return responderJson(403, { error: "Sin acceso activo a la organización solicitada." });
+      }
+
+      if (legalEntityId) {
+        const { data: entidad, error: errEntidad } = await clienteAuthed
+          .from("legal_entities")
+          .select("id")
+          .eq("id", legalEntityId)
+          .eq("organization_id", organizationId)
+          .maybeSingle();
+        if (errEntidad || !entidad) {
+          return responderJson(403, {
+            error: "La entidad legal no pertenece a la organización autenticada.",
+          });
+        }
       }
     }
   }

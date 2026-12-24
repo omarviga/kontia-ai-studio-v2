@@ -66,6 +66,34 @@ export async function manejarPeticionValidacionSat(request: Request): Promise<Re
     const lectura = await leerJsonConLimite(request, LIMITE_IMPORTAR_JSON_BYTES);
     if (!lectura.ok) return responderJson(lectura.status, { error: lectura.error });
 
+    const orgIdRaw = lectura.data["organizationId"];
+    if (orgIdRaw !== undefined) {
+      if (!esUuid(orgIdRaw)) {
+        return responderJson(400, { error: "organizationId inválido." });
+      }
+      const membresia = await verificarMembresia(
+        auth.userClient,
+        orgIdRaw,
+        auth.user.id,
+        ["owner", "admin"],
+      );
+      if (!membresia.ok) return responderJson(membresia.status, { error: membresia.error });
+    } else {
+      const { data: membresiaAdmin, error: errAdmin } = await auth.userClient
+        .from("memberships")
+        .select("organization_id")
+        .eq("user_id", auth.user.id)
+        .eq("status", "active")
+        .in("role", ["owner", "admin"])
+        .limit(1)
+        .maybeSingle();
+      if (errAdmin || !membresiaAdmin) {
+        return responderJson(403, {
+          error: "Solo usuarios con rol owner o admin pueden importar certificados SAT.",
+        });
+      }
+    }
+
     const fileNameRaw = typeof lectura.data["fileName"] === "string"
       ? lectura.data["fileName"].trim()
       : "certificado.cer";

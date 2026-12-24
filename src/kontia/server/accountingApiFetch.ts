@@ -96,12 +96,18 @@ export async function manejarPeticionContabilidad(request: Request): Promise<Res
 
     const { data, error } = await auth.userClient
       .from("accounting_exports")
-      .select("id, manifest, files, snapshot_id")
+      .select("id, organization_id, manifest, files, snapshot_id")
       .eq("id", exportId)
       .single();
 
     if (error || !data) {
       return responderJson(404, { error: "Paquete no disponible." });
+    }
+
+    const organizationId = String(data["organization_id"] ?? "");
+    const membresia = await verificarMembresia(auth.userClient, organizationId, auth.user.id);
+    if (!membresia.ok) {
+      return responderJson(membresia.status, { error: membresia.error });
     }
 
     const archivosRaw = Array.isArray(data["files"]) ? (data["files"] as ArchivoContable[]) : [];
@@ -129,7 +135,7 @@ export async function manejarPeticionContabilidad(request: Request): Promise<Res
 
     const { data, error } = await auth.userClient
       .from("accounting_receipts")
-      .select("file_path")
+      .select("organization_id, file_path")
       .eq("id", acuseId)
       .single();
 
@@ -137,8 +143,14 @@ export async function manejarPeticionContabilidad(request: Request): Promise<Res
       return responderJson(404, { error: "Acuse no disponible." });
     }
 
+    const organizationId = String(data["organization_id"] ?? "");
+    const membresia = await verificarMembresia(auth.userClient, organizationId, auth.user.id);
+    if (!membresia.ok) {
+      return responderJson(membresia.status, { error: membresia.error });
+    }
+
     const filePath = String(data["file_path"] ?? "");
-    if (!filePath || filePath.includes("..")) {
+    if (!filePath || filePath.includes("..") || !filePath.startsWith(`${organizationId}/`)) {
       return responderJson(403, { error: "Ruta de acuse inválida." });
     }
 
