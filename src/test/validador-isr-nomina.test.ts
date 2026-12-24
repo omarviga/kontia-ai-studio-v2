@@ -49,7 +49,7 @@ describe("Validador automatizado de retenciones de ISR (Anexo 8 RMF)", () => {
     expect(reporte.totalEvaluados).toBe(2);
     expect(reporte.totalCorrectos).toBe(1);
     expect(reporte.totalConDiferencia).toBe(1);
-    expect(reporte.detalles[0].estado).toBe("correcto");
-    expect(reporte.detalles[1].estado).toBe("faltante");
+    expect(reporte.detalles[0]?.estado).toBe("correcto");
+    expect(reporte.detalles[1]?.estado).toBe("faltante");
   });
 });

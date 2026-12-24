@@ -51,7 +51,7 @@ describe("Rutas de servidor en src/server.ts", () => {
       const req = new Request(`http://localhost:3000${path}`, {
         method,
         headers: { "content-type": "application/json", "x-real-ip": "10.0.0.1" },
-        body: method === "POST" ? JSON.stringify({}) : undefined,
+        ...(method === "POST" ? { body: JSON.stringify({}) } : {}),
       });
       const res = await server.fetch(req, {}, {});
       expect(res.status, `${method} ${path}`).toBe(503);
@@ -80,7 +80,7 @@ describe("Rutas de servidor en src/server.ts", () => {
       const req = new Request(`http://localhost:3000${path}`, {
         method,
         headers: { "content-type": "application/json", "x-real-ip": "10.0.0.2" },
-        body: method === "POST" ? JSON.stringify({}) : undefined,
+        ...(method === "POST" ? { body: JSON.stringify({}) } : {}),
       });
       const res = await server.fetch(req, {}, {});
       expect(res.status, `${method} ${path}`).toBe(401);

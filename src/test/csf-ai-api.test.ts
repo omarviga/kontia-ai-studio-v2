@@ -4,11 +4,12 @@ import { manejarPeticionAnalisisCsf } from "@/kontia/server/csfAnalyzeApi";
 function makeRequest(body: unknown, opts: { method?: string; token?: string } = {}) {
   const headers: Record<string, string> = { "content-type": "application/json" };
   if (opts.token) headers["authorization"] = `Bearer ${opts.token}`;
-  return new Request("http://localhost:3000/api/csf/analyze", {
+  const init: RequestInit = {
     method: opts.method ?? "POST",
     headers,
-    body: opts.method === "GET" ? undefined : JSON.stringify(body),
-  });
+    ...(opts.method === "GET" ? {} : { body: JSON.stringify(body) }),
+  };
+  return new Request("http://localhost:3000/api/csf/analyze", init);
 }
 
 describe("POST /api/csf/analyze", () => {

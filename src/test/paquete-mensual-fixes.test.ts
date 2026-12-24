@@ -216,7 +216,7 @@ describe("paqueteMensualService — corrección de los 5 errores críticos", () 
               legal_name: "Empresa Demo SA de CV",
               tax_regime: "601",
             },
-            fiscal_periods: (call) => {
+            fiscal_periods: (call: QueryCall) => {
               const isPrevYear = call.ops.some(
                 (o) => o.op === "eq" && o.args[0] === "fiscal_year" && o.args[1] === 2025,
               );

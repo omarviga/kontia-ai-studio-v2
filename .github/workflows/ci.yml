@@ -24,19 +24,19 @@ jobs:
         with:
           node-version: 22
 
-      # El árbol de dependencias actual no puede ser resuelto por el arborist
-      # de npm 10 (crash "reading 'edgesOut'"); npm 11 lo resuelve sin problema.
-      - name: Actualizar npm a v11
-        run: npm install -g npm@11
+      - name: Instalar Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
 
-      # Nota: el repositorio aún no tiene package-lock.json, por lo que se usa
-      # `npm install` en lugar de `npm ci`. Añadir el lockfile es un pendiente
-      # del plan de producción (reproducibilidad de builds).
-      - name: Instalar dependencias
-        run: npm install --no-audit --no-fund
+      - name: Instalar dependencias (lockfile congelado)
+        run: bun install --frozen-lockfile
 
       - name: Lint
         run: npm run lint
+
+      - name: Revisión de tipos (TypeScript)
+        run: npx tsc --noEmit
 
       - name: Pruebas
         run: npm run test

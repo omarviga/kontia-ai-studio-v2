@@ -144,12 +144,12 @@ describe("Exportación de recibos de nómina por periodo (PDF y Excel)", () => {
     ]);
 
     expect(grupos.map((g) => g.periodo)).toEqual(["2026-11", "2026-10"]);
-    expect(grupos[0].etiqueta).toBe("Noviembre 2026");
-    expect(grupos[0].totales.recibos).toBe(2);
-    expect(grupos[0].totales.neto).toBe(14000.45);
-    expect(grupos[0].totales.isrRetenido).toBe(1600.25);
-    expect(grupos[1].totales.recibos).toBe(1);
-    expect(grupos[1].totales.neto).toBe(5000.1);
+    expect(grupos[0]!.etiqueta).toBe("Noviembre 2026");
+    expect(grupos[0]!.totales.recibos).toBe(2);
+    expect(grupos[0]!.totales.neto).toBe(14000.45);
+    expect(grupos[0]!.totales.isrRetenido).toBe(1600.25);
+    expect(grupos[1]!.totales.recibos).toBe(1);
+    expect(grupos[1]!.totales.neto).toBe(5000.1);
   });
 
   it("genera un libro Excel (.xlsx) con Resumen, Detalle general y una hoja por periodo", async () => {
@@ -171,11 +171,12 @@ describe("Exportación de recibos de nómina por periodo (PDF y Excel)", () => {
       "Nom_2026-10",
     ]);
 
-    const resumenRows = XLSX.utils.sheet_to_json<Array<string | number>>(
-      wb.Sheets["Resumen por periodo"],
-      { header: 1 },
-    );
-    const filaTotal = resumenRows[resumenRows.length - 1];
+    const sheetResumen = wb.Sheets["Resumen por periodo"];
+    expect(sheetResumen).toBeDefined();
+    const resumenRows = XLSX.utils.sheet_to_json<Array<string | number>>(sheetResumen!, {
+      header: 1,
+    });
+    const filaTotal = resumenRows[resumenRows.length - 1]!;
     expect(filaTotal[0]).toBe("TOTAL GENERAL");
     expect(filaTotal[2]).toBe(2); // 2 recibos
     expect(filaTotal[11]).toBe(18000); // Neto total
@@ -247,7 +248,7 @@ describe("Exportación de recibos de nómina por periodo (PDF y Excel)", () => {
     // Exportar PDF (todos los periodos)
     fireEvent.click(screen.getByRole("button", { name: /Exportar PDF/i }));
     await waitFor(() => expect(spyPdf).toHaveBeenCalledTimes(1));
-    expect(spyPdf.mock.calls[0][0]).toHaveLength(2);
+    expect(spyPdf.mock.calls[0]?.[0]).toHaveLength(2);
     expect(await screen.findByText(/PDF generado:/i)).toBeInTheDocument();
 
     // Filtrar un periodo y exportar Excel
@@ -256,8 +257,8 @@ describe("Exportación de recibos de nómina por periodo (PDF y Excel)", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: /Exportar Excel/i }));
     await waitFor(() => expect(spyXlsx).toHaveBeenCalledTimes(1));
-    expect(spyXlsx.mock.calls[0][0]).toHaveLength(1);
-    expect(spyXlsx.mock.calls[0][0][0].periodo).toBe("2026-11");
+    expect(spyXlsx.mock.calls[0]?.[0]).toHaveLength(1);
+    expect(spyXlsx.mock.calls[0]?.[0][0]?.periodo).toBe("2026-11");
     expect(await screen.findByText(/Excel generado:/i)).toBeInTheDocument();
   });
 });

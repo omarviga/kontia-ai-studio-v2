@@ -108,7 +108,7 @@ describe("conciliarRetencionesPorCfdi", () => {
       importe_exigible: 250,
       fundamento: "Art. 113-J LISR",
     });
-    expect(res.porCfdi[0].motivo).toContain("diferencia de 150.00");
+    expect(res.porCfdi[0]!.motivo).toContain("diferencia de 150.00");
   });
 
   it("usa RET-IVA-CONSOLIDADA y combina fundamentos cuando multiples conceptos aplican reglas distintas del mismo impuesto", () => {
@@ -144,15 +144,15 @@ describe("conciliarRetencionesPorCfdi", () => {
 
     expect(res.porConcepto).toHaveLength(0);
     expect(res.porCfdi).toHaveLength(1);
-    expect(res.porCfdi[0].concepto_id).toBeNull();
-    expect(res.porCfdi[0].regla_codigo).toBe("RET-IVA-CONSOLIDADA");
-    expect(res.porCfdi[0].regla_codigo_exigible).toBe("RET-IVA-CONSOLIDADA");
-    expect(res.porCfdi[0].importe_observado).toBe(146.67);
-    expect(res.porCfdi[0].importe_exigible).toBe(146.67);
-    expect(res.porCfdi[0].fundamento).toBe(
+    expect(res.porCfdi[0]!.concepto_id).toBeNull();
+    expect(res.porCfdi[0]!.regla_codigo).toBe("RET-IVA-CONSOLIDADA");
+    expect(res.porCfdi[0]!.regla_codigo_exigible).toBe("RET-IVA-CONSOLIDADA");
+    expect(res.porCfdi[0]!.importe_observado).toBe(146.67);
+    expect(res.porCfdi[0]!.importe_exigible).toBe(146.67);
+    expect(res.porCfdi[0]!.fundamento).toBe(
       "Art. 1-A fr. II inc. a) LIVA | Art. 1-A fr. II inc. c) LIVA",
     );
-    expect(res.porCfdi[0].motivo).toContain("diferencia de 46.67");
+    expect(res.porCfdi[0]!.motivo).toContain("diferencia de 46.67");
   });
 
   it("mantiene anclado al concepto_id cuando un solo concepto de servicio tiene faltante real", () => {
@@ -183,7 +183,7 @@ describe("conciliarRetencionesPorCfdi", () => {
       importe_observado: 106.67,
       importe_exigible: 106.67,
     });
-    expect(res.porConcepto[0].motivo).toContain("diferencia de 106.67");
+    expect(res.porConcepto[0]!.motivo).toContain("diferencia de 106.67");
   });
 
   it("tolera diferencias de redondeo de hasta ±0.01 sin emitir hallazgos", () => {

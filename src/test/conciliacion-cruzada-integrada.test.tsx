@@ -89,14 +89,14 @@ function resumenBase(): ResumenComparacionCruzada {
       {
         obligationKey: "retenciones_isr",
         obligationName: "Retenciones ISR",
-        status: "presented",
+        status: "presentada",
         calculatedAmount: 1000,
         presentedAmount: 1000,
       },
       {
         obligationKey: "retenciones_iva",
         obligationName: "Retenciones IVA",
-        status: "presented",
+        status: "presentada",
         calculatedAmount: 0,
         presentedAmount: 0,
       },

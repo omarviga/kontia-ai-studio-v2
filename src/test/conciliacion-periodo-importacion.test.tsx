@@ -34,35 +34,40 @@ vi.mock("@/kontia/lib/supabase", () => {
   };
 });
 
+const MOCK_LEGAL_ENTITY = {
+  id: "ent-1",
+  organization_id: "org-1",
+  legal_name: "HIELO Y REFRIGERACION DE ACAMBARO LA POLAR",
+  rfc: "HRA811221Q94",
+};
+const MOCK_BANK_ACCOUNTS = [
+  {
+    id: "acc-bbva",
+    organization_id: "org-1",
+    legal_entity_id: "ent-1",
+    bank_name: "BBVA",
+    account_number: "0444024850",
+    currency: "MXN",
+  },
+];
+const EMPTY_ARRAY: never[] = [];
+const EMPTY_MATCHES = {};
+
 vi.mock("@/kontia/hooks/useModuleData", () => ({
   useModuleData: () => ({
-    legalEntity: {
-      id: "ent-1",
-      organization_id: "org-1",
-      legal_name: "HIELO Y REFRIGERACION DE ACAMBARO LA POLAR",
-      rfc: "HRA811221Q94",
-    },
-    bankAccounts: [
-      {
-        id: "acc-bbva",
-        organization_id: "org-1",
-        legal_entity_id: "ent-1",
-        bank_name: "BBVA",
-        account_number: "0444024850",
-        currency: "MXN",
-      },
-    ],
-    accounts: [],
+    legalEntity: MOCK_LEGAL_ENTITY,
+    bankAccounts: MOCK_BANK_ACCOUNTS,
+    accounts: EMPTY_ARRAY,
     fiscalPeriods: stateModuleData.fiscalPeriods,
     transactions: stateModuleData.transactions,
-    cfdis: [],
-    matches: {},
-    journalEntries: [],
-    reconciliationSessions: [],
-    auditEvents: [],
+    cfdis: EMPTY_ARRAY,
+    matches: EMPTY_MATCHES,
+    journalEntries: EMPTY_ARRAY,
+    reconciliationSessions: EMPTY_ARRAY,
+    auditEvents: EMPTY_ARRAY,
     loading: false,
     error: null,
-    avisosParciales: [],
+    avisosParciales: EMPTY_ARRAY,
     reload: mockReload,
   }),
 }));
@@ -88,6 +93,8 @@ function txMock(id: string, date: string, amount = 100): BankTransaction {
     transaction_type: "debit",
     amount,
     balance_after: 1000,
+    content_hash: `hash-${id}`,
+    raw_data: {},
     status: "pending",
     created_at: `${date}T00:00:00Z`,
   };
@@ -226,7 +233,9 @@ describe("Visibilidad inmediata de movimientos tras importar extractos de otro m
       expect(result.current.fiscalPeriod.month).toBe(11);
     });
 
-    expect(result.current.fiscalPeriods.map((p) => `${p.fiscal_year}-${p.month}`)).toContain("2026-11");
+    expect(result.current.fiscalPeriods.map((p) => `${p.fiscal_year}-${p.month}`)).toContain(
+      "2026-11",
+    );
     await waitFor(() => {
       expect(mockRpc).toHaveBeenCalledWith("get_or_create_fiscal_period", {
         p_organization_id: "org-1",

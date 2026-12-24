@@ -68,7 +68,7 @@ describe("auditarEntornoProduccion", () => {
   it("rechaza una service role key igual a la clave pública", () => {
     const resultado = auditarEntornoProduccion({
       ...ENTORNO_VALIDO,
-      SUPABASE_SERVICE_ROLE_KEY: ENTORNO_VALIDO.SUPABASE_PUBLISHABLE_KEY,
+      SUPABASE_SERVICE_ROLE_KEY: ENTORNO_VALIDO["SUPABASE_PUBLISHABLE_KEY"] ?? "",
     });
     expect(resultado.ok).toBe(false);
   });

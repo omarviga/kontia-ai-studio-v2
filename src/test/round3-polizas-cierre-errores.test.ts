@@ -117,9 +117,9 @@ function createFakeSupabase(seed: {
           }
           const match = seed.docs.find(
             (d) =>
-              d.id === filters.id &&
-              d.tenant_id === filters.tenant_id &&
-              d.legal_entity_id === filters.legal_entity_id,
+              d["id"] === filters["id"] &&
+              d["tenant_id"] === filters["tenant_id"] &&
+              d["legal_entity_id"] === filters["legal_entity_id"],
           );
           return { data: match ?? null, error: null };
         }
@@ -131,16 +131,16 @@ function createFakeSupabase(seed: {
           }
           const matching = (seed.existingLines ?? []).filter(
             (l) =>
-              l.organization_id === filters.organization_id &&
-              l.legal_entity_id === filters.legal_entity_id &&
-              l.uuid_cfdi === filters.uuid_cfdi,
+              l["organization_id"] === filters["organization_id"] &&
+              l["legal_entity_id"] === filters["legal_entity_id"] &&
+              l["uuid_cfdi"] === filters["uuid_cfdi"],
           );
           return { count: matching.length, data: matching, error: null };
         }
         if (table === "fiscal_document_parties") {
           return {
             data: (seed.parties ?? []).filter(
-              (p) => p.fiscal_document_id === filters.fiscal_document_id,
+              (p) => p["fiscal_document_id"] === filters["fiscal_document_id"],
             ),
             error: null,
           };
@@ -373,11 +373,11 @@ describe("generarPolizasBorradorDesdeDfns", () => {
     expect(res.errors).toEqual([]);
     expect(res.created).toHaveLength(1);
     expect(res.skipped).toHaveLength(2);
-    expect(insertedEntries[0].status).toBe("draft");
+    expect(insertedEntries[0]?.["status"]).toBe("draft");
     expect(insertedLines).toHaveLength(3);
-    expect(updatedDocs[0].payload.workflow_status).toBe("POLICY_DRAFTED");
-    expect(workflowEvents[0].new_status).toBe("POLICY_DRAFTED");
-    expect(workflowEvents[0].performed_by).toBe("user-1");
+    expect(updatedDocs[0]?.payload["workflow_status"]).toBe("POLICY_DRAFTED");
+    expect(workflowEvents[0]?.["new_status"]).toBe("POLICY_DRAFTED");
+    expect(workflowEvents[0]?.["performed_by"]).toBe("user-1");
   });
 });
 
@@ -406,13 +406,13 @@ describe("agruparErroresImportacion", () => {
 
     const grupos = agruparErroresImportacion(errores);
     expect(grupos).toHaveLength(3);
-    expect(grupos[0].cantidad).toBe(5);
-    expect(grupos[0].archivosEjemplo).toEqual(["f0.xml", "f1.xml", "f2.xml"]);
-    expect(grupos[0].sqlHint).toContain("esquema_facturas_pkrxf.sql");
-    expect(grupos[1].cantidad).toBe(2);
-    expect(grupos[1].sqlHint).toContain("esquema_facturas_pkrxf.sql");
-    expect(grupos[2].cantidad).toBe(1);
-    expect(grupos[2].sqlHint).toContain("0021_cfdi_dfn_unify_soft_cancel.sql");
+    expect(grupos[0]!.cantidad).toBe(5);
+    expect(grupos[0]!.archivosEjemplo).toEqual(["f0.xml", "f1.xml", "f2.xml"]);
+    expect(grupos[0]!.sqlHint).toContain("esquema_facturas_pkrxf.sql");
+    expect(grupos[1]!.cantidad).toBe(2);
+    expect(grupos[1]!.sqlHint).toContain("esquema_facturas_pkrxf.sql");
+    expect(grupos[2]!.cantidad).toBe(1);
+    expect(grupos[2]!.sqlHint).toContain("0021_cfdi_dfn_unify_soft_cancel.sql");
   });
 });
 

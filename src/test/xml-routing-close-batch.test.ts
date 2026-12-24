@@ -121,11 +121,12 @@ describe("aprobarDfnsPorEmpresa", () => {
                   return builder;
                 },
                 async maybeSingle() {
-                  const row = docs.get(filters.id);
+                  const id = filters["id"];
+                  const row = id ? docs.get(id) : undefined;
                   if (
                     row &&
-                    row.tenant_id === filters.tenant_id &&
-                    row.legal_entity_id === filters.legal_entity_id
+                    row.tenant_id === filters["tenant_id"] &&
+                    row.legal_entity_id === filters["legal_entity_id"]
                   ) {
                     return {
                       data: { id: row.id, workflow_status: row.workflow_status },
@@ -142,14 +143,15 @@ describe("aprobarDfnsPorEmpresa", () => {
               const builder = {
                 eq(col: string, val: string) {
                   filters[col] = val;
-                  if (filters.id && filters.tenant_id && filters.legal_entity_id) {
-                    const row = docs.get(filters.id);
+                  const id = filters["id"];
+                  if (id && filters["tenant_id"] && filters["legal_entity_id"]) {
+                    const row = docs.get(id);
                     if (
                       row &&
-                      row.tenant_id === filters.tenant_id &&
-                      row.legal_entity_id === filters.legal_entity_id
+                      row.tenant_id === filters["tenant_id"] &&
+                      row.legal_entity_id === filters["legal_entity_id"]
                     ) {
-                      row.workflow_status = String(patch.workflow_status);
+                      row.workflow_status = String(patch["workflow_status"]);
                     }
                     return Promise.resolve({ error: null });
                   }
