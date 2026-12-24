@@ -47,6 +47,126 @@ export async function crearSuscripcion(input:{clientId:string;planId:string;mont
 export async function actualizarSuscripcion(id:string,patch:{status?:Suscripcion['status'];billingDay?:number;monthlyPriceCents?:number;discountType?:TipoDescuento;discountValue?:number}):Promise<void>{const row:any={updated_at:new Date().toISOString()};if(patch.status)row.status=patch.status;if(patch.billingDay)row.billing_day=patch.billingDay;if(patch.monthlyPriceCents!==undefined)row.monthly_price_cents=patch.monthlyPriceCents;if(patch.discountType)row.discount_type=patch.discountType;if(patch.discountValue!==undefined)row.discount_value=patch.discountValue;const {error}=await getSupabase().from('admin_subscriptions').update(row).eq('id',id);if(error)throw new Error(error.message);}
 export async function crearCargo(input:{clientId:string;planId?:string|null;period:string;concept:string;subtotalCents:number;discountType:TipoDescuento;discountValue:number;dueDate:string;notes?:string}):Promise<void>{const {discountCents,totalCents}=calcularDescuento(input.subtotalCents,input.discountType,input.discountValue);const {error}=await getSupabase().from('admin_charges').insert({client_id:input.clientId,plan_id:input.planId||null,period:input.period,concept:input.concept,subtotal_cents:Math.round(input.subtotalCents),discount_type:input.discountType,discount_value:input.discountValue,discount_cents:discountCents,total_cents:totalCents,due_date:input.dueDate,notes:input.notes||null});if(error)throw new Error(error.message);}
 export async function generarCargos():Promise<number>{const {data,error}=await getSupabase().rpc('admin_generate_charges');if(error)throw new Error(error.message);return Number(data??0);}
+export async function generarCargosPeriodo(periodIso:string):Promise<number>{const p=periodIso.length===7?periodIso+'-01':periodIso.slice(0,10);const {data,error}=await getSupabase().rpc('admin_generate_charges',{p_period:p});if(error)throw new Error(error.message);return Number(data??0);}
 export async function refrescarEstados():Promise<number>{const {data,error}=await getSupabase().rpc('admin_refresh_charge_statuses');if(error)throw new Error(error.message);return Number(data??0);}
+export async function cancelarCargo(id:string,motivo?:string):Promise<void>{const patch:Record<string,unknown>={status:'cancelled',updated_at:new Date().toISOString()};if(motivo?.trim())patch['notes']=motivo.trim();const {error}=await getSupabase().from('admin_charges').update(patch).eq('id',id);if(error)throw new Error(error.message);}
 export async function crearPago(input:{chargeId:string;amountCents:number;paymentDate:string;method:MetodoPago;reference?:string;notes?:string}):Promise<void>{if(input.amountCents<=0)throw new Error('El importe debe ser mayor a cero.');const {error}=await getSupabase().from('admin_payments').insert({charge_id:input.chargeId,amount_cents:Math.round(input.amountCents),payment_date:input.paymentDate,method:input.method,reference:input.reference||null,notes:input.notes||null});if(error)throw new Error(error.message);}
 export async function eliminarPago(id:string):Promise<void>{const {error}=await getSupabase().from('admin_payments').delete().eq('id',id);if(error)throw new Error(error.message);}
+export async function cargarCatalogoOficial(existentes:readonly Plan[],catalogo:ReadonlyArray<{name:string;monthly:number;rfcs:number;users:number;history:string}>):Promise<number>{const nombres=new Set(existentes.map(p=>p.name.trim().toLowerCase()));let creados=0;for(const item of catalogo){if(nombres.has(item.name.trim().toLowerCase()))continue;await crearPlan({name:item.name,description:`Hasta ${item.rfcs} RFC · ${item.users} usuarios · ${item.history}`,monthlyPriceCents:Math.round(item.monthly*100)});creados+=1;}return creados;}
+
+export interface AltaCompletaClienteInput {
+  displayName: string;
+  legalName?: string;
+  rfc?: string;
+  email?: string;
+  phone?: string;
+  notes?: string;
+  planId?: string | null;
+  monthlyPriceCents?: number;
+  billingDay?: number;
+  startDate?: string;
+  discountType?: TipoDescuento;
+  discountValue?: number;
+  generarPrimerCargo?: boolean;
+}
+
+export interface AltaCompletaClienteResultado {
+  cliente: Cliente;
+  suscripcion: Suscripcion | null;
+  primerCargo: Cargo | null;
+}
+
+export async function crearClienteConResultado(input: {
+  displayName: string;
+  legalName?: string;
+  rfc?: string;
+  email?: string;
+  phone?: string;
+  notes?: string;
+}): Promise<Cliente> {
+  const { data, error } = await getSupabase()
+    .from("admin_clients")
+    .insert({
+      display_name: input.displayName.trim(),
+      legal_name: input.legalName?.trim() || null,
+      rfc: input.rfc?.trim().toUpperCase() || null,
+      email: input.email?.trim() || null,
+      phone: input.phone?.trim() || null,
+      notes: input.notes?.trim() || null,
+    })
+    .select("*")
+    .single();
+  if (error || !data) throw new Error(error?.message || "No se pudo crear el cliente.");
+  return mapCliente(data);
+}
+
+/**
+ * Alta sencilla en un solo paso:
+ *   1. Guarda el despacho/cliente en `admin_clients`.
+ *   2. Si se eligió plan, crea la suscripción recurrente en `admin_subscriptions`.
+ *   3. Si `generarPrimerCargo` está activo, dispara `admin_generate_charges` para
+ *      el mes de inicio y devuelve el cargo recién creado con su referencia SPEI.
+ */
+export async function altaCompletaCliente(
+  input: AltaCompletaClienteInput,
+): Promise<AltaCompletaClienteResultado> {
+  if (!input.displayName.trim()) {
+    throw new Error("El nombre del cliente o despacho es obligatorio.");
+  }
+
+  const cliente = await crearClienteConResultado({
+    displayName: input.displayName,
+    ...(input.legalName ? { legalName: input.legalName } : {}),
+    ...(input.rfc ? { rfc: input.rfc } : {}),
+    ...(input.email ? { email: input.email } : {}),
+    ...(input.phone ? { phone: input.phone } : {}),
+    ...(input.notes ? { notes: input.notes } : {}),
+  });
+
+  if (!input.planId) {
+    return { cliente, suscripcion: null, primerCargo: null };
+  }
+
+  const priceCents = Math.max(0, Math.round(input.monthlyPriceCents ?? 0));
+  const billingDay = Math.min(31, Math.max(1, Math.round(input.billingDay ?? 1)));
+  const startDate = input.startDate?.slice(0, 10) || hoyIso();
+  const discountType: TipoDescuento = input.discountType ?? "none";
+  const discountValue = input.discountValue ?? 0;
+
+  const { data: subData, error: subError } = await getSupabase()
+    .from("admin_subscriptions")
+    .insert({
+      client_id: cliente.id,
+      plan_id: input.planId,
+      monthly_price_cents: priceCents,
+      billing_day: billingDay,
+      start_date: startDate,
+      discount_type: discountType,
+      discount_value: discountValue,
+    })
+    .select("*")
+    .single();
+  if (subError || !subData) {
+    throw new Error(
+      `El cliente se guardó, pero no se pudo activar su suscripción: ${subError?.message ?? "error desconocido"}`,
+    );
+  }
+  const suscripcion = mapSuscripcion(subData);
+
+  let primerCargo: Cargo | null = null;
+  if (input.generarPrimerCargo) {
+    const periodo = `${startDate.slice(0, 7)}-01`;
+    await generarCargosPeriodo(periodo);
+    const { data: cargoData } = await getSupabase()
+      .from("admin_charges")
+      .select("*")
+      .eq("subscription_id", suscripcion.id)
+      .eq("period", periodo)
+      .maybeSingle();
+    if (cargoData) {
+      primerCargo = mapCargo(cargoData);
+    }
+  }
+
+  return { cliente, suscripcion, primerCargo };
+}
