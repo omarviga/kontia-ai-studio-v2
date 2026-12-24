@@ -6,7 +6,7 @@
  * `admin_subscriptions` (opcional) y genera el primer cobro SPEI con su
  * referencia única lista para compartir por WhatsApp, correo o portapapeles.
  */
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -20,6 +20,8 @@ import { PLANS } from "@/kontia/lib/plans";
 import {
   SPEI_TRANSFER_PROVIDER,
   cargarDatosBancariosCobro,
+  obtenerDatosBancariosCobroRemoto,
+  type DatosBancariosCobro,
 } from "@/kontia/services/billingProvider";
 import {
   altaCompletaCliente,
@@ -82,6 +84,20 @@ export function AltaRapidaClienteModal({
   const [guardando, setGuardando] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [resultado, setResultado] = useState<AltaCompletaClienteResultado | null>(null);
+  const [datosBanco, setDatosBanco] = useState<DatosBancariosCobro | null>(() =>
+    cargarDatosBancariosCobro(),
+  );
+
+  useEffect(() => {
+    if (!open) return;
+    let activo = true;
+    void obtenerDatosBancariosCobroRemoto().then((res) => {
+      if (activo && res.datos) setDatosBanco(res.datos);
+    });
+    return () => {
+      activo = false;
+    };
+  }, [open]);
 
   const planSeleccionado = useMemo(
     () => planesActivos.find((p) => p.id === planId) ?? null,
@@ -224,7 +240,7 @@ export function AltaRapidaClienteModal({
           0,
           resultado.primerCargo.totalCents - resultado.primerCargo.paidCents,
         ),
-        datosBanco: cargarDatosBancariosCobro(),
+        datosBanco,
         etapa: "ficha",
       })
     : null;

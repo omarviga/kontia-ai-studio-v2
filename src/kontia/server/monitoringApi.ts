@@ -16,6 +16,7 @@ import {
   sha256Hex,
   verificarMembresia,
 } from "./httpHelpers";
+import { estadoIntegracionExternaError, reportarErrorExterno } from "./externalErrorReporter";
 
 const LIMITE_JSON_BYTES = 16 * 1024;
 const ROLES_LECTURA = ["owner", "admin", "accountant"] as const;
@@ -97,6 +98,18 @@ export async function manejarPeticionMonitoreo(request: Request): Promise<Respon
 
     if (error) {
       return responderJson(500, { error: "No se pudo registrar el evento." });
+    }
+    if (parsed.data.kind === "error") {
+      void reportarErrorExterno({
+        message: parsed.data.message ?? "Error registrado en cliente",
+        route: parsed.data.route,
+        statusCode: parsed.data.status_code ?? null,
+        context: {
+          organizationId,
+          legalEntityId,
+          ...(parsed.data.context ?? {}),
+        },
+      });
     }
     return responderJson(202, { ok: true });
   }
@@ -230,6 +243,10 @@ export async function manejarPeticionMonitoreo(request: Request): Promise<Respon
       latencias,
       jobs,
       alertas: alertasRes.data ?? [],
+      telemetria: {
+        ...estadoIntegracionExternaError(),
+        rateLimitMode: "in-memory" as const,
+      },
       generadoEn: new Date().toISOString(),
     });
   }

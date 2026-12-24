@@ -20,6 +20,8 @@ import { Link, useNavigate } from "react-router-dom";
 import { Building2, Plus, Search } from "lucide-react";
 import { useAuth } from "@/kontia/contexts/AuthContext";
 import { getSupabase } from "@/kontia/lib/supabase";
+import { evaluarCapacidadPlan } from "@/kontia/lib/subscriptionPolicy";
+import { loadSatSetup } from "@/kontia/services/satOnboarding";
 import { Button } from "@/kontia/components/ui/button";
 import { Page, PageHeader } from "@/kontia/components/ui/page";
 import { Panel, PanelBody } from "@/kontia/components/ui/panel";
@@ -82,6 +84,28 @@ export default function EmpresasPage() {
     },
   });
 
+  const satSetup = useQuery({
+    queryKey: ["sat-onboarding", org],
+    enabled: Boolean(org),
+    queryFn: ({ signal }) => loadSatSetup(org!, signal),
+    retry: false,
+    staleTime: 60000,
+  });
+
+  const capacidadPlan = useMemo(() => {
+    const win = satSetup.data?.window;
+    if (!win?.configured && !win?.subscription_status) return null;
+    return evaluarCapacidadPlan({
+      planCode: win?.plan_code,
+      rfcLimitOverride: win?.rfc_limit,
+      userLimitOverride: win?.user_limit,
+      bankLimitOverride: win?.bank_limit,
+      subscriptionStatus: win?.subscription_status,
+      enabled: win?.configured,
+      rfcsUsados: empresas.data?.length ?? 0,
+    });
+  }, [satSetup.data, empresas.data]);
+
   const filtradas = useMemo(() => {
     const q = busqueda.trim().toLowerCase();
     if (!q) return empresas.data ?? [];
@@ -108,11 +132,19 @@ export default function EmpresasPage() {
           <span>
             {empresas.data?.length ?? 0} empresa{empresas.data?.length === 1 ? "" : "s"} registrada
             {empresas.data?.length === 1 ? "" : "s"}
+            {capacidadPlan
+              ? ` · Cupo ${capacidadPlan.rfcs.usados}/${capacidadPlan.rfcs.limite} RFC (${capacidadPlan.planName})`
+              : ""}
           </span>
         }
         actions={
           puedeCrear ? (
-            <Button variant="primary" size="sm" onClick={() => navigate("/clientes/nuevo")}>
+            <Button
+              variant="primary"
+              size="sm"
+              disabled={Boolean(capacidadPlan && !capacidadPlan.puedeCrearRfc)}
+              onClick={() => navigate("/clientes/nuevo")}
+            >
               <Plus size={14} /> Dar de alta empresa
             </Button>
           ) : (
@@ -122,6 +154,18 @@ export default function EmpresasPage() {
           )
         }
       />
+
+      {capacidadPlan?.motivoBloqueoRfc && (
+        <div
+          role="status"
+          className="mb-space-sm flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2.5 font-body-sm text-amber-900"
+        >
+          <span>{capacidadPlan.motivoBloqueoRfc}</span>
+          <Link to="/configuracion/plan" className="font-semibold underline whitespace-nowrap">
+            Ver planes y RFC adicionales
+          </Link>
+        </div>
+      )}
 
       <CsfImporterPanel
         organizationId={org}
@@ -176,7 +220,7 @@ export default function EmpresasPage() {
                   ? "Prueba con otro RFC o razón social."
                   : "Da de alta el primer RFC para empezar a operar contabilidad, nómina y obligaciones."}
               </p>
-              {puedeCrear && !busqueda && (
+              {puedeCrear && !busqueda && (!capacidadPlan || capacidadPlan.puedeCrearRfc) && (
                 <Link
                   to="/clientes/nuevo"
                   className="mt-4 inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 font-label-sm font-semibold text-white"

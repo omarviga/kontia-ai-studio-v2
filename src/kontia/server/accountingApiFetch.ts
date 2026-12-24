@@ -25,6 +25,7 @@ import {
   sha256Hex,
   verificarMembresia,
 } from "./httpHelpers";
+import { verificarSuscripcionOperativa } from "./subscriptionGuard";
 
 const LIMITE_ACUSE_BYTES = 5 * 1024 * 1024;
 const LIMITE_JSON_ACUSE_BYTES = 8 * 1024 * 1024;
@@ -215,6 +216,18 @@ export async function manejarPeticionContabilidad(request: Request): Promise<Res
     );
     if (!membresia.ok) {
       return responderJson(membresia.status, { error: membresia.error });
+    }
+
+    const suscripcion = await verificarSuscripcionOperativa({
+      client: auth.userClient,
+      adminClient: auth.adminClient,
+      organizationId,
+    });
+    if (!suscripcion.ok) {
+      return responderJson(suscripcion.status, {
+        code: suscripcion.code,
+        error: suscripcion.error,
+      });
     }
 
     const bytes = base64ABytes(base64);

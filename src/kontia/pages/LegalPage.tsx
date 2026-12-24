@@ -185,15 +185,19 @@ export default function LegalPage({ tipo }: Props) {
               <p>
                 Según el plan, {LEGAL_CONFIG.marca} permite importar y clasificar CFDI, importar
                 estados de cuenta, asistir en la conciliación bancaria, consultar alertas del
-                listado 69-B, preparar cálculos fiscales y generar propuestas contables. El personal
-                autorizado del Cliente revisará y aprobará las pólizas propuestas antes de
-                contabilizarlas y validará los cálculos y archivos antes de utilizarlos.
+                listado 69-B, preparar cálculos fiscales (validados actualmente para el{" "}
+                <strong>Régimen 601 · General de Ley Personas Morales</strong>; los regímenes 612 y
+                626 permanecen en hoja de ruta y requieren validación por separado) y generar
+                propuestas contables en borrador. El personal autorizado del Cliente revisará y
+                aprobará las pólizas propuestas antes de contabilizarlas y validará los cálculos y
+                archivos antes de utilizarlos.
               </p>
               <p>
                 La DIOT en TXT y el Anexo 24 en XML se generan para carga manual.{" "}
                 <strong>
                   {LEGAL_CONFIG.marca} no emite ni timbra CFDI, no firma ni presenta declaraciones
-                  ante el SAT ni sustituye al contador.
+                  ante el SAT, no otorga certificación fiscal o aval ante autoridad alguna ni
+                  sustituye al contador.
                 </strong>{" "}
                 La emisión del XML de REP se realiza fuera de {LEGAL_CONFIG.marca}; la plataforma
                 permite importarlo, monitorearlo y validar su sello sin emitirlo ni presentarlo.
@@ -205,12 +209,12 @@ export default function LegalPage({ tipo }: Props) {
                 4. Activación, precio, pago y ajuste anual
               </h2>
               <p>
-                El Cliente pagará la tarifa pactada en pesos mexicanos (MXN) más IVA mediante
-                transferencia electrónica SPEI a la cuenta comunicada por correo contractual. En
-                modalidad mensual, el pago deberá realizarse dentro de los primeros{" "}
-                <strong>diez (10) días naturales</strong> del mes (o en la fecha prevista en la Orden
-                de Servicio cuando la activación ocurra después o sea modalidad anual). {titular}{" "}
-                emitirá el CFDI correspondiente por cada pago.
+                El Cliente pagará la tarifa pactada en pesos mexicanos (MXN) más IVA del 16%
+                mediante transferencia electrónica SPEI a la cuenta comunicada por correo
+                contractual. En modalidad mensual, el pago deberá realizarse dentro de los primeros{" "}
+                <strong>cinco (5) días naturales</strong> del mes (o en el plazo de hasta diez días
+                naturales o fecha anual expresamente pactada en la Orden de Servicio). {titular}{" "}
+                emitirá el CFDI correspondiente a nombre del despacho por cada pago recibido.
               </p>
               <p>
                 El precio podrá ajustarse al renovar con aviso previo de{" "}
@@ -225,19 +229,20 @@ export default function LegalPage({ tipo }: Props) {
                 5. Vigencia, renovación y piloto beta
               </h2>
               <p>
-                La vigencia comercial inicial es de un mes desde la activación y se renueva por
-                periodos mensuales salvo aviso de no renovación con{" "}
+                La vigencia comercial se rige por la Orden de Servicio (Anexo A), en modalidad
+                mensual o anual de 12 meses, renovable salvo aviso de no renovación con{" "}
                 <strong>30 días naturales</strong> de anticipación o terminación conforme a la
-                cláusula 10. La modalidad anual de 12 meses se pacta por separado en la Orden de
-                Servicio.
+                cláusula 10.
               </p>
               <p>
                 El piloto beta, cuando se contrate, tiene una duración de{" "}
-                <strong>30 días naturales</strong> y concluye al vencer su plazo{" "}
-                <strong>sin renovación automática</strong>. La suscripción comercial posterior
-                requiere aceptación expresa de una nueva Orden de Servicio. Durante la beta, el
-                Cliente se compromete a una llamada mensual de retroalimentación y a reportar fallas
-                por el canal de soporte.
+                <strong>30 días naturales</strong> pagados al 100% por adelantado al momento de la
+                activación y concluye al vencer su plazo <strong>sin renovación automática</strong>.
+                Si el Cliente convierte a suscripción comercial anual antes del día 30, se le
+                acredita el 100% de lo pagado durante el piloto al primer pago anual y se congela la
+                tarifa fundador durante 12 meses conforme a la Orden de Servicio. Durante la beta,
+                el Cliente se compromete a una llamada mensual de retroalimentación y a reportar
+                fallas por el canal de soporte.
               </p>
             </section>
 
@@ -622,6 +627,16 @@ export default function LegalPage({ tipo }: Props) {
             </section>
           </article>
         )}
+
+        <aside className="rounded-xl border border-outline-variant bg-surface-container-low p-4 text-xs leading-relaxed text-on-surface-variant">
+          Para contrataciones con despachos contables, el{" "}
+          <strong className="text-on-surface">
+            Contrato marco de prestación de servicios SaaS, el Anexo A (Orden de Servicio) y el
+            Anexo B (Tratamiento de Datos y Seguridad)
+          </strong>{" "}
+          prevalecen en lo específico y deben formalizarse por escrito o firma electrónica previa
+          revisión legal aplicable.
+        </aside>
 
         <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-outline-variant pt-4 text-xs text-on-surface-variant">
           <span>

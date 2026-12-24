@@ -9,6 +9,7 @@
  *    sin requerir nuevas columnas en Supabase.
  * 4. Exporta CSV limpio de cargos para facturación CFDI de tus clientes.
  */
+import { evaluarReglaSuspensionImpago } from "@/kontia/lib/subscriptionPolicy";
 import {
   generarReferenciaSpei,
   type EtapaRecordatorio,
@@ -50,6 +51,9 @@ export interface ItemColaCobranza {
   etapa: Exclude<EtapaRecordatorio, "ficha">;
   referencia: string;
   etiqueta: string;
+  cargosVencidosCliente: number;
+  mesesConsecutivosVencidos: number;
+  calificaSuspensionContrato: boolean;
 }
 
 function normalizarTexto(s: string | null | undefined): string {
@@ -365,6 +369,14 @@ export function evaluarColaCobranza(params: {
   const clienteMap = new Map(params.clientes.map((c) => [c.id, c]));
   const subMap = new Map(params.suscripciones.map((s) => [s.id, s]));
 
+  const moraPorCliente = new Map<string, ReturnType<typeof evaluarReglaSuspensionImpago>>();
+  for (const cargo of params.cargos) {
+    if (!moraPorCliente.has(cargo.clientId)) {
+      const delCliente = params.cargos.filter((c) => c.clientId === cargo.clientId);
+      moraPorCliente.set(cargo.clientId, evaluarReglaSuspensionImpago(delCliente, hoy));
+    }
+  }
+
   const items: ItemColaCobranza[] = [];
 
   for (const cargo of params.cargos) {
@@ -375,6 +387,13 @@ export function evaluarColaCobranza(params: {
     // diasAtraso > 0 significa ya vencido; <= 0 significa por vencer
     const diasAtraso = diasEntreIso(cargo.dueDate, hoy);
     if (diasAtraso < -7) continue;
+
+    const mora = moraPorCliente.get(cargo.clientId) ?? {
+      cargosVencidos: 0,
+      mesesConsecutivosVencidos: 0,
+      saldoVencidoCents: 0,
+      calificaSuspensionContrato: false,
+    };
 
     let etapa: Exclude<EtapaRecordatorio, "ficha">;
     let etiqueta: string;
@@ -389,7 +408,9 @@ export function evaluarColaCobranza(params: {
       etiqueta = `Mora (${diasAtraso} d. atraso)`;
     } else {
       etapa = "suspension";
-      etiqueta = `Pausa sugerida (${diasAtraso} d. atraso)`;
+      etiqueta = mora.calificaSuspensionContrato
+        ? `2+ meses vencidos (${diasAtraso} d.)`
+        : `Pausa sugerida (${diasAtraso} d. atraso)`;
     }
 
     items.push({
@@ -401,6 +422,9 @@ export function evaluarColaCobranza(params: {
       etapa,
       referencia: generarReferenciaSpei(cargo),
       etiqueta,
+      cargosVencidosCliente: mora.cargosVencidos,
+      mesesConsecutivosVencidos: mora.mesesConsecutivosVencidos,
+      calificaSuspensionContrato: mora.calificaSuspensionContrato,
     });
   }
 

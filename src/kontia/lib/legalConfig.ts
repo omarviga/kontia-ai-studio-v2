@@ -2,7 +2,8 @@
  * KONTIA — Datos del titular para documentos legales
  * ---------------------------------------------------------------------------
  * Datos tomados del Contrato marco de KONTIA Cloud (PROTEUS DIGITAL MEDIA,
- * S.A.S.) y su Anexo B de Tratamiento de Datos y Seguridad.
+ * S.A.S.), Anexo A (Orden de Servicio) y Anexo B (Tratamiento de Datos y
+ * Seguridad).
  */
 export interface LegalConfig {
   marca: string;
@@ -11,6 +12,7 @@ export interface LegalConfig {
   correoPrivacidad: string;
   correoLegal: string;
   correoIncidentes: string;
+  correoSoporte: string;
   horarioSoporte: string;
   representanteLegal: string | null;
   razonSocial: string | null;
@@ -21,11 +23,12 @@ export interface LegalConfig {
 
 export const LEGAL_CONFIG: LegalConfig = {
   marca: "KONTIA Cloud",
-  version: "2.1",
+  version: "2.2",
   ultimaActualizacion: "24 de diciembre de 2026",
-  correoPrivacidad: "privacidad@appkontia.com",
+  correoPrivacidad: "omarvieyra@hotmail.com",
   correoLegal: "omarvieyra@hotmail.com",
   correoIncidentes: "omarvieyra@hotmail.com",
+  correoSoporte: "omarvieyra@hotmail.com",
   horarioSoporte: "lunes a viernes de 9:00 a 18:00 horas, hora de Acámbaro, Guanajuato",
   representanteLegal: "José Omar Vieyra García",
   razonSocial: "PROTEUS DIGITAL MEDIA, S.A.S.",

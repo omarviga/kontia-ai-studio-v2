@@ -13,6 +13,8 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/kontia/contexts/AuthContext";
 import { getSupabase } from "@/kontia/lib/supabase";
+import { evaluarCapacidadPlan } from "@/kontia/lib/subscriptionPolicy";
+import { loadSatSetup, type SatSetupStatus } from "@/kontia/services/satOnboarding";
 import { escribirEmpresaActiva } from "@/kontia/hooks/useActiveEntity";
 import { validarRfc } from "@/kontia/services/anexo24Service";
 import { extraerCsfDeArchivo, type CsfExtraida } from "@/kontia/services/csf/csfParser";
@@ -136,6 +138,7 @@ export default function AltaClientePage() {
   const [sincronizarCsf, setSincronizarCsf] = useState(true);
   const [mostrarTextoCsf, setMostrarTextoCsf] = useState(false);
   const [textoCsf, setTextoCsf] = useState("");
+  const [satSetup, setSatSetup] = useState<SatSetupStatus | null>(null);
   const clave = org ? "kontia:alta-cliente:" + org : "";
 
   useEffect(() => {
@@ -159,6 +162,13 @@ export default function AltaClientePage() {
       .then(({ data }) => {
         if (vigente)
           setExistentes((data ?? []) as Array<{ id: string; rfc: string; legal_name: string }>);
+      });
+    void loadSatSetup(org)
+      .then((res) => {
+        if (vigente) setSatSetup(res);
+      })
+      .catch(() => {
+        /* fallback transparente si la RPC no está disponible */
       });
     return () => {
       vigente = false;
@@ -190,6 +200,19 @@ export default function AltaClientePage() {
   }, [cliente, rfcDuplicado]);
   const puedePaso1 = Object.keys(errores).length === 0;
   const obligacionesSugeridas = useMemo(() => obligaciones(cliente), [cliente]);
+  const capacidadPlan = useMemo(() => {
+    const win = satSetup?.window;
+    if (!win?.configured && !win?.subscription_status) return null;
+    return evaluarCapacidadPlan({
+      planCode: win?.plan_code,
+      rfcLimitOverride: win?.rfc_limit,
+      userLimitOverride: win?.user_limit,
+      bankLimitOverride: win?.bank_limit,
+      subscriptionStatus: win?.subscription_status,
+      enabled: win?.configured,
+      rfcsUsados: existentes.length,
+    });
+  }, [satSetup, existentes.length]);
 
   const guardar = () => {
     if (!org) return;
@@ -296,6 +319,10 @@ export default function AltaClientePage() {
 
   const crear = async () => {
     if (!org || !puedeCrear || !puedePaso1) return;
+    if (capacidadPlan && !capacidadPlan.puedeCrearRfc) {
+      setError(capacidadPlan.motivoBloqueoRfc ?? "Se alcanzó el límite de RFC del plan.");
+      return;
+    }
     setCreando(true);
     setError(null);
     setAviso(null);
@@ -459,6 +486,17 @@ export default function AltaClientePage() {
         <p className="mt-space-sm rounded-lg border border-amber-200 bg-amber-50 px-space-sm py-space-xs font-body-sm text-amber-800">
           Sólo owner o admin pueden crear clientes. Puedes consultar, pero no confirmar.
         </p>
+      )}
+      {capacidadPlan?.motivoBloqueoRfc && (
+        <div
+          role="status"
+          className="mt-space-sm flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-space-sm py-space-xs font-body-sm text-amber-900"
+        >
+          <span>{capacidadPlan.motivoBloqueoRfc}</span>
+          <Link to="/configuracion/plan" className="font-semibold underline whitespace-nowrap">
+            Ver planes y capacidad
+          </Link>
+        </div>
       )}
       <div className="mt-space-md grid gap-space-md lg:grid-cols-[190px_minmax(0,1fr)_290px]">
         <nav
@@ -972,7 +1010,12 @@ export default function AltaClientePage() {
               ) : (
                 <Button
                   size="sm"
-                  disabled={creando || !puedePaso1 || !puedeCrear}
+                  disabled={
+                    creando ||
+                    !puedePaso1 ||
+                    !puedeCrear ||
+                    Boolean(capacidadPlan && !capacidadPlan.puedeCrearRfc)
+                  }
                   onClick={() => void crear()}
                 >
                   {creando ? "Creando…" : "Crear cliente"}

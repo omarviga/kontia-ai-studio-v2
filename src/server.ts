@@ -3,6 +3,7 @@ import "./lib/error-capture";
 import { consumeLastCapturedError } from "./lib/error-capture";
 import { renderErrorPage } from "./lib/error-page";
 import { entornoSupabaseConfigurado } from "./kontia/server/envConfig";
+import { reportarErrorExterno } from "./kontia/server/externalErrorReporter";
 import { limitarPeticiones, respuestaLimiteExcedido } from "./kontia/server/rateLimit";
 
 type ServerEntry = {
@@ -30,7 +31,22 @@ async function normalizeCatastrophicSsrResponse(response: Response): Promise<Res
   const body = await response.clone().text();
   if (!isH3SwallowedErrorBody(body)) return response;
 
-  console.error(consumeLastCapturedError() ?? new Error(`h3 swallowed SSR error: ${body}`));
+  const capturedRaw = consumeLastCapturedError();
+  const captured =
+    capturedRaw instanceof Error
+      ? capturedRaw
+      : new Error(
+          typeof capturedRaw === "string" && capturedRaw
+            ? capturedRaw
+            : `h3 swallowed SSR error: ${body}`,
+        );
+  console.error(captured);
+  void reportarErrorExterno({
+    message: captured.message || "Error crítico SSR",
+    route: "/ssr",
+    statusCode: 500,
+    stack: captured.stack ?? null,
+  });
   return new Response(renderErrorPage(), {
     status: 500,
     headers: { "content-type": "text/html; charset=utf-8" },
@@ -255,6 +271,14 @@ export default {
       return normalizada;
     } catch (error) {
       console.error(error);
+      const errObj =
+        error instanceof Error ? error : new Error(String(error ?? "Error no controlado"));
+      void reportarErrorExterno({
+        message: errObj.message || "Error interno del servidor",
+        route: new URL(request.url).pathname,
+        statusCode: 500,
+        stack: errObj.stack ?? null,
+      });
       return new Response(renderErrorPage(), {
         status: 500,
         headers: { "content-type": "text/html; charset=utf-8" },

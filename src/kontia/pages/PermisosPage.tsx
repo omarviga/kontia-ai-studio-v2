@@ -1,7 +1,10 @@
 // @ts-nocheck -- migrated KONTIA code, typed under its original looser tsconfig
 import { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { getSupabase } from '../lib/supabase';
+import { evaluarCapacidadPlan } from '../lib/subscriptionPolicy';
+import { loadSatSetup, type SatSetupStatus } from '../services/satOnboarding';
 import { MODULOS, cargarPermisosMiembro, cargarPermisosEntidad, guardarPermisosMiembro, guardarPermisosEntidad, permisosPredeterminados, permisosEfectivos, permisosEntidadEfectivos, type PermisoModulo, type PermisoEntidad } from '../services/permisos';
 type Miembro = { id: string; email: string; full_name: string; role: string };
 const NOMBRES_ROL: Record<string, string> = {
@@ -25,6 +28,7 @@ export function PermisosPage() {
   const [correo, setCorreo] = useState('');
   const [rolNuevo, setRolNuevo] = useState('accountant');
   const [invitando, setInvitando] = useState(false);
+  const [satSetup, setSatSetup] = useState<SatSetupStatus | null>(null);
   useEffect(() => {
     setMiembros([]);
     setMiembro('');
@@ -40,8 +44,26 @@ export function PermisosPage() {
       });
     void getSupabase().from('legal_entities').select('id,rfc,legal_name').eq('organization_id', org).order('rfc')
       .then(({ data }) => { if (vigente) setEntidades((data ?? []) as Entidad[]); });
+    void loadSatSetup(org)
+      .then((res) => { if (vigente) setSatSetup(res); })
+      .catch(() => { /* fallback transparente */ });
     return () => { vigente = false; };
   }, [org, puede, revision]);
+
+  const capacidadPlan = useMemo(() => {
+    const win = satSetup?.window;
+    if (!win?.configured && !win?.subscription_status) return null;
+    return evaluarCapacidadPlan({
+      planCode: win?.plan_code,
+      rfcLimitOverride: win?.rfc_limit,
+      userLimitOverride: win?.user_limit,
+      bankLimitOverride: win?.bank_limit,
+      subscriptionStatus: win?.subscription_status,
+      enabled: win?.configured,
+      rfcsUsados: entidades.length,
+      usuariosUsados: miembros.length,
+    });
+  }, [satSetup, entidades.length, miembros.length]);
 
   const invitar = async () => {
     setInvitando(true);
@@ -86,8 +108,21 @@ export function PermisosPage() {
   const toggleEntidad = (id: string, campo: 'canView'|'canEdit') => { setCustomEntidades((prev) => { const base = permisosEntidad[id]; const next = { legalEntityId: id, canView: base?.canView ?? true, canEdit: base?.canEdit ?? false }; if (campo === 'canView') { next.canView = !next.canView; if (!next.canView) next.canEdit = false; } else { next.canEdit = !next.canEdit; if (next.canEdit) next.canView = true; } return [...prev.filter((p) => p.legalEntityId !== id), next]; }); };
   const guardar = async () => { setError(null); setAviso(null); try { await Promise.all([guardarPermisosMiembro(org, miembro, custom), guardarPermisosEntidad(org, miembro, customEntidades)]); setAviso('Permisos guardados.'); } catch (e) { setError((e as Error).message); } };
   return (<main className="mx-auto max-w-5xl space-y-5 p-6"><header><h1 className="text-2xl font-bold">Permisos por módulo</h1><p className="mt-1 text-sm text-on-surface-variant">El rol base define los permisos iniciales. Después puedes ajustar qué módulos y empresas puede consultar o editar cada miembro.</p></header>{puede && <form className="flex flex-wrap items-end gap-3 rounded-xl border border-outline-variant p-4"
-      onSubmit={(event) => { event.preventDefault(); if (!invitando) void invitar(); }}>
-      <h2 className="w-full font-semibold">Invitar usuario al despacho</h2>
+      onSubmit={(event) => { event.preventDefault(); if (!invitando && (!capacidadPlan || capacidadPlan.puedeInvitarUsuario)) void invitar(); }}>
+      <div className="flex w-full flex-wrap items-center justify-between gap-2">
+        <h2 className="font-semibold">Invitar usuario al despacho</h2>
+        {capacidadPlan && (
+          <span className="rounded-full bg-surface-container-low px-2.5 py-0.5 text-xs text-on-surface-variant">
+            {capacidadPlan.usuarios.usados} / {capacidadPlan.usuarios.limite} usuarios internos · Plan {capacidadPlan.planName}
+          </span>
+        )}
+      </div>
+      {capacidadPlan?.motivoBloqueoUsuario && (
+        <div role="status" className="w-full flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
+          <span>{capacidadPlan.motivoBloqueoUsuario}</span>
+          <Link to="/configuracion/plan" className="font-semibold underline whitespace-nowrap">Ver planes</Link>
+        </div>
+      )}
       <label className="grid gap-1 text-sm">Correo electrónico
         <input className="rounded-lg border border-outline-variant p-2" type="email" required maxLength={254}
           value={correo} onChange={(event) => setCorreo(event.target.value)} />
@@ -97,7 +132,7 @@ export function PermisosPage() {
           {ROLES_INVITACION.map((rol) => <option key={rol} value={rol}>{NOMBRES_ROL[rol]}</option>)}
         </select>
       </label>
-      <button className="rounded-lg bg-primary px-4 py-2 text-sm text-on-primary" disabled={invitando || !org}>
+      <button className="rounded-lg bg-primary px-4 py-2 text-sm text-on-primary disabled:opacity-40" disabled={invitando || !org || Boolean(capacidadPlan && !capacidadPlan.puedeInvitarUsuario)}>
         {invitando ? 'Enviando…' : 'Invitar usuario'}
       </button>
       <div aria-live="polite" className="basis-full space-y-1 rounded-lg bg-surface-container-low p-3 text-sm">

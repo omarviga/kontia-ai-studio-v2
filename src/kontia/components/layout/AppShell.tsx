@@ -5,7 +5,8 @@ import { REPORTES } from '../../services/reportes/reportRegistry';
 import { Suspense, useEffect, useRef, useState } from 'react';
 import { ErrorBoundary } from '../ErrorBoundary';
 import { LoadingState } from '../ui/loading';
-import { Outlet, NavLink, useLocation, useNavigate } from 'react-router-dom';
+import { Link, Outlet, NavLink, useLocation, useNavigate } from 'react-router-dom';
+import { normalizarEstadoSuscripcion } from '../../lib/subscriptionPolicy';
 import { useAuth } from '../../contexts/AuthContext';
 import { useActiveEntity } from '../../hooks/useActiveEntity';
 import { OrganizationSwitcher } from '../OrganizationSwitcher';
@@ -541,6 +542,51 @@ export function AppShell() {
           </div>
         </header>
         <main id="workspace-content" tabIndex={-1} className="workspace-content">
+          {(() => {
+            const subStatus = demoStatus.data?.window?.subscription_status
+              ? normalizarEstadoSuscripcion(demoStatus.data.window.subscription_status, demoStatus.data.window.configured)
+              : null;
+            if (subStatus === 'suspended' || subStatus === 'cancelled') {
+              return (
+                <aside
+                  role="alert"
+                  className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2.5 font-body-sm text-rose-900"
+                >
+                  <div className="flex items-start gap-2">
+                    <AlertTriangle size={15} className="mt-0.5 shrink-0" aria-hidden="true" />
+                    <span>
+                      <strong className="font-semibold">
+                        {subStatus === 'cancelled' ? 'Suscripción cancelada' : 'Suscripción suspendida por pago pendiente'}
+                      </strong>{' '}
+                      · La exportación y consulta de paquetes históricos permanece disponible conforme a la Cláusula 12; las nuevas altas y módulos operativos requieren regularización.
+                    </span>
+                  </div>
+                  <Link to="/configuracion/plan" className="font-semibold underline whitespace-nowrap">
+                    Ver plan y pago SPEI
+                  </Link>
+                </aside>
+              );
+            }
+            if (subStatus === 'past_due') {
+              return (
+                <aside
+                  role="status"
+                  className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2.5 font-body-sm text-amber-900"
+                >
+                  <div className="flex items-start gap-2">
+                    <AlertTriangle size={15} className="mt-0.5 shrink-0" aria-hidden="true" />
+                    <span>
+                      <strong className="font-semibold">Mensualidad vencida</strong> · Realiza tu transferencia SPEI para evitar interrupciones en el acceso operativo.
+                    </span>
+                  </div>
+                  <Link to="/configuracion/plan" className="font-semibold underline whitespace-nowrap">
+                    Consultar planes
+                  </Link>
+                </aside>
+              );
+            }
+            return null;
+          })()}
           {demoStatus.data?.demo_mode === true && (
             <aside
               role="status"

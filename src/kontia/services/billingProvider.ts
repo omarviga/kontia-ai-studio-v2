@@ -6,6 +6,8 @@
  * recordatorios) y, si en el futuro se conecta Stripe, Mercado Pago o Conekta,
  * baste registrar otro proveedor sin reescribir el panel de ventas ni la BD.
  */
+import { LEGAL_CONFIG } from "@/kontia/lib/legalConfig";
+import { getSupabase } from "@/kontia/lib/supabase";
 import { money, fecha, type Cargo, type Cliente } from "@/kontia/services/panelVentasService";
 
 export type BillingProviderId = "spei_transfer" | "external_gateway";
@@ -116,6 +118,116 @@ export function guardarDatosBancariosCobro(datos: DatosBancariosCobro): void {
 export function limpiarDatosBancariosCobro(): void {
   if (typeof localStorage === "undefined") return;
   localStorage.removeItem(STORAGE_KEY_DATOS_COBRO);
+}
+
+export interface ResultadoDatosBancariosRemotos {
+  datos: DatosBancariosCobro | null;
+  origen: "supabase" | "local" | "default";
+}
+
+function sanitizarDatosBanco(raw: Partial<DatosBancariosCobro>): DatosBancariosCobro | null {
+  const beneficiario = String(raw.beneficiario ?? "").trim();
+  const banco = String(raw.banco ?? "").trim();
+  const clabe = String(raw.clabe ?? "").replace(/\s+/g, "");
+  const correoComprobantes = String(raw.correoComprobantes ?? "").trim();
+  if (!beneficiario && !banco && !clabe) return null;
+  return {
+    beneficiario,
+    banco,
+    clabe,
+    ...(correoComprobantes ? { correoComprobantes } : {}),
+  };
+}
+
+/**
+ * Carga la cuenta SPEI de KONTIA desde Supabase (`admin_billing_settings`).
+ * Si la tabla aún no existe o no hay sesión activa, conserva el respaldo local
+ * sin interrumpir el panel comercial.
+ */
+export async function obtenerDatosBancariosCobroRemoto(): Promise<ResultadoDatosBancariosRemotos> {
+  const local = cargarDatosBancariosCobro();
+  try {
+    const sb = getSupabase();
+    const { data, error } = await sb
+      .from("admin_billing_settings")
+      .select("beneficiario, banco, clabe, correo_comprobantes")
+      .eq("id", "default")
+      .maybeSingle();
+
+    if (!error && data) {
+      const parsed = sanitizarDatosBanco({
+        beneficiario: data.beneficiario ?? LEGAL_CONFIG.razonSocial,
+        banco: data.banco ?? "",
+        clabe: data.clabe ?? "",
+        correoComprobantes: data.correo_comprobantes ?? LEGAL_CONFIG.correoLegal,
+      });
+      if (parsed) {
+        guardarDatosBancariosCobro(parsed);
+        return { datos: parsed, origen: "supabase" };
+      }
+      return { datos: null, origen: "supabase" };
+    }
+  } catch {
+    // Fallback al almacenamiento local si la tabla aún no está creada o en entorno de pruebas.
+  }
+
+  return {
+    datos: local,
+    origen: local ? "local" : "default",
+  };
+}
+
+export async function guardarDatosBancariosCobroRemoto(
+  datos: DatosBancariosCobro,
+): Promise<{ persistidoEnBd: boolean }> {
+  const limpio: DatosBancariosCobro = {
+    beneficiario: (
+      datos.beneficiario ||
+      LEGAL_CONFIG.razonSocial ||
+      "PROTEUS DIGITAL MEDIA, S.A.S."
+    ).trim(),
+    banco: datos.banco.trim(),
+    clabe: datos.clabe.replace(/\s+/g, ""),
+    ...(datos.correoComprobantes?.trim()
+      ? { correoComprobantes: datos.correoComprobantes.trim() }
+      : {}),
+  };
+  guardarDatosBancariosCobro(limpio);
+
+  try {
+    const sb = getSupabase();
+    const { error } = await sb.from("admin_billing_settings").upsert(
+      {
+        id: "default",
+        beneficiario: limpio.beneficiario,
+        banco: limpio.banco,
+        clabe: limpio.clabe,
+        correo_comprobantes: limpio.correoComprobantes ?? null,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: "id" },
+    );
+    if (!error) {
+      return { persistidoEnBd: true };
+    }
+  } catch {
+    // Fallback local si falta migración SQL en Supabase.
+  }
+  return { persistidoEnBd: false };
+}
+
+export async function borrarDatosBancariosCobroRemoto(): Promise<{ persistidoEnBd: boolean }> {
+  limpiarDatosBancariosCobro();
+  try {
+    const sb = getSupabase();
+    const { error } = await sb.from("admin_billing_settings").delete().eq("id", "default");
+    if (!error) {
+      return { persistidoEnBd: true };
+    }
+  } catch {
+    // Fallback local.
+  }
+  return { persistidoEnBd: false };
 }
 
 function normalizarTelefonoMx(phone: string | null | undefined): string | null {

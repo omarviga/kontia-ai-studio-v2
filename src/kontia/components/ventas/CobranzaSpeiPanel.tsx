@@ -10,7 +10,7 @@
  *   4. Atender la cola de cobranza (por vencer, gracia, mora, pausa sugerida)
  *      con ficha SPEI lista para copiar, WhatsApp o correo.
  */
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   CheckCircle2,
   Copy,
@@ -24,11 +24,12 @@ import {
 } from "lucide-react";
 import {
   SPEI_TRANSFER_PROVIDER,
+  borrarDatosBancariosCobroRemoto,
   cargarDatosBancariosCobro,
   esClabeMexicanaValida,
-  guardarDatosBancariosCobro,
-  limpiarDatosBancariosCobro,
+  guardarDatosBancariosCobroRemoto,
   listBillingProviders,
+  obtenerDatosBancariosCobroRemoto,
   type DatosBancariosCobro,
 } from "@/kontia/services/billingProvider";
 import {
@@ -48,6 +49,7 @@ import {
   hoyIso,
   money,
   refrescarEstados,
+  sincronizarSuscripcionOrganizacion,
   type Cargo,
   type Cliente,
   type Suscripcion,
@@ -98,6 +100,9 @@ export function CobranzaSpeiPanel({
   const [datosBanco, setDatosBanco] = useState<DatosBancariosCobro | null>(() =>
     cargarDatosBancariosCobro(),
   );
+  const [origenBanco, setOrigenBanco] = useState<"supabase" | "local" | "default">(() =>
+    cargarDatosBancariosCobro() ? "local" : "default",
+  );
   const [editBanco, setEditBanco] = useState(false);
   const [bancoForm, setBancoForm] = useState<DatosBancariosCobro>(() => ({
     beneficiario: datosBanco?.beneficiario ?? "",
@@ -105,6 +110,20 @@ export function CobranzaSpeiPanel({
     clabe: datosBanco?.clabe ?? "",
     correoComprobantes: datosBanco?.correoComprobantes ?? "",
   }));
+
+  useEffect(() => {
+    let activo = true;
+    void obtenerDatosBancariosCobroRemoto().then((res) => {
+      if (!activo) return;
+      if (res.datos) {
+        setDatosBanco(res.datos);
+      }
+      setOrigenBanco(res.origen);
+    });
+    return () => {
+      activo = false;
+    };
+  }, []);
 
   const [extractoTexto, setExtractoTexto] = useState("");
   const [propuestas, setPropuestas] = useState<PropuestaMatchSpei[]>([]);
@@ -129,7 +148,7 @@ export function CobranzaSpeiPanel({
     [cargos],
   );
 
-  const guardarBanco = () => {
+  const guardarBanco = async () => {
     const clabeLimpia = bancoForm.clabe.replace(/\s+/g, "");
     if (clabeLimpia && !esClabeMexicanaValida(clabeLimpia)) {
       onError("La CLABE de cobro debe tener exactamente 18 dígitos numéricos.");
@@ -143,15 +162,21 @@ export function CobranzaSpeiPanel({
         ? { correoComprobantes: bancoForm.correoComprobantes.trim() }
         : {}),
     };
-    guardarDatosBancariosCobro(limpio);
+    const { persistidoEnBd } = await guardarDatosBancariosCobroRemoto(limpio);
     setDatosBanco(limpio);
+    setOrigenBanco(persistidoEnBd ? "supabase" : "local");
     setEditBanco(false);
-    onNotify("Datos bancarios para fichas SPEI guardados en este navegador.");
+    onNotify(
+      persistidoEnBd
+        ? "Datos bancarios SPEI guardados en base de datos."
+        : "Datos bancarios guardados en este navegador (respaldo local).",
+    );
   };
 
-  const borrarBanco = () => {
-    limpiarDatosBancariosCobro();
+  const borrarBanco = async () => {
+    await borrarDatosBancariosCobroRemoto();
     setDatosBanco(null);
+    setOrigenBanco("default");
     setBancoForm({ beneficiario: "", banco: "", clabe: "", correoComprobantes: "" });
     setEditBanco(false);
     onNotify("Datos bancarios eliminados.");
@@ -293,6 +318,10 @@ export function CobranzaSpeiPanel({
   const pausarSuscripcion = async (sub: Suscripcion, nombre: string) => {
     await ejecutarAccionCiclo(async () => {
       await actualizarSuscripcion(sub.id, { status: "paused" });
+      await sincronizarSuscripcionOrganizacion({
+        clientId: sub.clientId,
+        subscriptionStatus: "suspended",
+      });
       return `Suscripción de ${nombre} pausada por falta de pago.`;
     });
   };
@@ -337,19 +366,26 @@ export function CobranzaSpeiPanel({
           </div>
 
           {!editBanco && datosBanco && (
-            <div className="mt-3 rounded-lg bg-surface-container-low p-3 text-xs grid gap-1 md:grid-cols-2">
-              <span>
-                <strong>Beneficiario:</strong> {datosBanco.beneficiario || "—"}
-              </span>
-              <span>
-                <strong>Banco:</strong> {datosBanco.banco || "—"}
-              </span>
-              <span className="font-mono">
-                <strong>CLABE:</strong> {datosBanco.clabe || "—"}
-              </span>
-              <span>
-                <strong>Comprobantes:</strong> {datosBanco.correoComprobantes || "—"}
-              </span>
+            <div className="mt-3 space-y-1.5">
+              <div className="rounded-lg bg-surface-container-low p-3 text-xs grid gap-1 md:grid-cols-2">
+                <span>
+                  <strong>Beneficiario:</strong> {datosBanco.beneficiario || "—"}
+                </span>
+                <span>
+                  <strong>Banco:</strong> {datosBanco.banco || "—"}
+                </span>
+                <span className="font-mono">
+                  <strong>CLABE:</strong> {datosBanco.clabe || "—"}
+                </span>
+                <span>
+                  <strong>Comprobantes:</strong> {datosBanco.correoComprobantes || "—"}
+                </span>
+              </div>
+              <p className="text-[11px] text-on-surface-variant">
+                {origenBanco === "supabase"
+                  ? "Sincronizado en base de datos (admin_billing_settings)."
+                  : "Guardado en respaldo local del navegador."}
+              </p>
             </div>
           )}
 
@@ -389,11 +425,11 @@ export function CobranzaSpeiPanel({
                 }
               />
               <div className="flex flex-wrap gap-2 md:col-span-2">
-                <button type="button" className={btnPrimary} onClick={guardarBanco}>
+                <button type="button" className={btnPrimary} onClick={() => void guardarBanco()}>
                   Guardar datos de cobro
                 </button>
                 {datosBanco && (
-                  <button type="button" className={btnSecondary} onClick={borrarBanco}>
+                  <button type="button" className={btnSecondary} onClick={() => void borrarBanco()}>
                     Limpiar
                   </button>
                 )}
@@ -672,6 +708,11 @@ export function CobranzaSpeiPanel({
                     >
                       {item.etiqueta}
                     </span>
+                    {item.calificaSuspensionContrato && (
+                      <span className="rounded-full bg-red-600 px-2 py-0.5 text-[10px] font-semibold text-white">
+                        Cláusula 12 · Suspensión aplicable
+                      </span>
+                    )}
                     <span className="font-mono text-[11px] text-on-surface-variant">
                       {item.referencia}
                     </span>

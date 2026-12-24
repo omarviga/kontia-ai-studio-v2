@@ -33,6 +33,11 @@ type Resumen = {
   latencias: LatenciaRow[];
   jobs: JobRow[];
   alertas: AlertaRow[];
+  telemetria?: {
+    configured: boolean;
+    provider: "sentry" | null;
+    rateLimitMode: "in-memory" | "shared";
+  };
   generadoEn: string;
 };
 type Entidad = { id: string; rfc: string; legal_name: string | null };
@@ -138,9 +143,28 @@ export function MonitoreoPage() {
           {error}
         </p>
       )}
-      <p className="text-xs text-on-surface-variant">
-        Actualizado: {data ? new Date(data.generadoEn).toLocaleString("es-MX") : "—"}
-      </p>
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-on-surface-variant">
+        <p>Actualizado: {data ? new Date(data.generadoEn).toLocaleString("es-MX") : "—"}</p>
+        {data?.telemetria && (
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              className={
+                data.telemetria.configured
+                  ? "rounded border border-emerald-300 bg-emerald-50 px-2 py-0.5 font-medium text-emerald-900"
+                  : "rounded border border-amber-300 bg-amber-50 px-2 py-0.5 font-medium text-amber-900"
+              }
+            >
+              {data.telemetria.configured
+                ? `Alertas externas: ${data.telemetria.provider?.toUpperCase() ?? "ACTIVO"}`
+                : "Solo monitoreo interno (SENTRY_DSN no configurado)"}
+            </span>
+            <span className="rounded border border-outline-variant bg-surface-container-low px-2 py-0.5">
+              Límite API:{" "}
+              {data.telemetria.rateLimitMode === "shared" ? "compartido" : "en memoria por instancia"}
+            </span>
+          </div>
+        )}
+      </div>
       <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <div className="rounded-xl border border-outline-variant bg-surface-container-lowest p-4">
           <p className="text-xs uppercase text-on-surface-variant">Errores 24 h</p>

@@ -13,16 +13,34 @@ function rutaLimpia(input: RequestInfo | URL): string {
   } catch { return '/desconocido'; }
 }
 async function enviar(payload: Record<string, unknown>): Promise<void> {
-  if (!contexto || !fetchOriginal) return;
+  const fetcher =
+    fetchOriginal ?? (typeof window !== 'undefined' && typeof window.fetch === 'function' ? window.fetch.bind(window) : null);
+  if (!contexto || !fetcher) return;
   try {
     const { data } = await getSupabase().auth.getSession();
     const token = data.session?.access_token;
     if (!token) return;
-    await fetchOriginal('/api/monitoring/event', { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify({ organization_id: contexto.organizationId, legal_entity_id: contexto.legalEntityId ?? null, ...payload }), keepalive: true });
+    await fetcher('/api/monitoring/event', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        organization_id: contexto.organizationId,
+        legal_entity_id: contexto.legalEntityId ?? null,
+        ...payload,
+      }),
+      keepalive: true,
+    });
   } catch { /* noop */ }
 }
 function reportarError(mensaje: string, route: string, extra?: Record<string, unknown>): void {
   void enviar({ kind: 'error', route, message: mensaje.slice(0, 500), context: extra ?? {} });
+}
+export function reportarErrorCliente(
+  mensaje: string,
+  route = typeof window !== 'undefined' ? window.location.pathname : '/',
+  extra?: Record<string, unknown>,
+): void {
+  reportarError(mensaje, route, extra);
 }
 export function iniciarMonitoreo(org: string, entity?: string | null): void {
   contexto = { organizationId: org, legalEntityId: entity ?? null };

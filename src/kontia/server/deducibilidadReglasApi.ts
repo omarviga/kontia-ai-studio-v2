@@ -18,6 +18,7 @@ import {
   validarReglaPersonalizada,
   type ConfigReglasDeducibilidadCliente,
 } from "@/kontia/services/contabilidad/reglasDeducibilidadCliente";
+import { verificarSuscripcionOperativa } from "./subscriptionGuard";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnySupabaseClient = SupabaseClient<any, "public", any>;
@@ -338,6 +339,20 @@ export async function manejarPeticionReglasDeducibilidad(request: Request): Prom
       requerirRolGestion: true,
     });
     if (!auth.ok) return auth.response;
+
+    if (auth.sbUser) {
+      const suscripcion = await verificarSuscripcionOperativa({
+        client: auth.sbUser,
+        adminClient: await obtenerSupabaseAdminOpcional(),
+        organizationId,
+      });
+      if (!suscripcion.ok) {
+        return responderJson(suscripcion.status, {
+          code: suscripcion.code,
+          error: suscripcion.error,
+        });
+      }
+    }
 
     // Validación explícita de reglas recibidas antes de persistir para reportar error puntual.
     if (Array.isArray(body["reglas"])) {

@@ -15,6 +15,8 @@ import {
   verificarMembresia,
 } from "./httpHelpers";
 
+import { verificarSuscripcionOperativa } from "./subscriptionGuard";
+
 const AGENT_MODEL = "gemini-helium";
 const LIMITE_JSON_BYTES = 32 * 1024;
 
@@ -63,6 +65,18 @@ export async function manejarPeticionAgente(request: Request): Promise<Response>
 
   const membresia = await verificarMembresia(auth.userClient, organizationId, auth.user.id);
   if (!membresia.ok) return responderJson(membresia.status, { error: membresia.error });
+
+  const suscripcion = await verificarSuscripcionOperativa({
+    client: auth.userClient,
+    adminClient: auth.adminClient,
+    organizationId,
+  });
+  if (!suscripcion.ok) {
+    return responderJson(suscripcion.status, {
+      code: suscripcion.code,
+      error: suscripcion.error,
+    });
+  }
 
   if (!getGeminiApiKey()) {
     return responderJson(503, {
