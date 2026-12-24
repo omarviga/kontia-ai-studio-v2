@@ -13,6 +13,7 @@
  */
 import { getSupabase } from '@/kontia/lib/supabase';
 import { registrarDecisionAudit } from '@/kontia/services/auditDecision';
+import { conCompatSatPolizaType } from './journalPolizaCompat';
 
 export type EstadoPeriodo = 'open' | 'review' | 'closed' | 'reopened' | string;
 
@@ -128,12 +129,30 @@ export async function verificarCierre(entrada: {
   });
 
   // 3. Apertura cuando hay actividad.
-  const { count: aperturas } = await sb
-    .from('journal_entries')
-    .select('id', { count: 'exact', head: true })
-    .eq('legal_entity_id', legalEntityId)
-    .eq('sat_poliza_type', 'A')
-    .eq('status', 'posted');
+  const aperturaRes = await conCompatSatPolizaType(
+    () =>
+      sb
+        .from('journal_entries')
+        .select('id', { count: 'exact', head: true })
+        .eq('legal_entity_id', legalEntityId)
+        .eq('sat_poliza_type', 'A')
+        .eq('status', 'posted'),
+    async () => {
+      const r = await sb
+        .from('journal_entries')
+        .select('id, concept')
+        .eq('legal_entity_id', legalEntityId)
+        .eq('entry_type', 'diario')
+        .eq('status', 'posted')
+        .limit(50);
+      if (r.error) return { count: null, error: r.error };
+      const total = (r.data ?? []).filter((row) =>
+        /p[oó]liza de apertura|saldos iniciales/i.test(String(row.concept ?? '')),
+      ).length;
+      return { count: total, error: null };
+    },
+  );
+  const aperturas = aperturaRes.count;
   const tieneActividad = periodo.contabilizadas > 0;
   items.push({
     clave: 'apertura',

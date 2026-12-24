@@ -93,6 +93,8 @@ export function FileImporterModal({ isOpen, onClose, legalEntityId, bankAccountI
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [confirmandoPdf, setConfirmandoPdf] = useState(false);
   const [dragging, setDragging] = useState(false);
+  const [forzarOcrImagen, setForzarOcrImagen] = useState(false);
+  const [pdfsReintentoOcr, setPdfsReintentoOcr] = useState<Record<string, File>>({});
   const inputRef = useRef<HTMLInputElement>(null);
   const cancelRef = useRef(false);
   const [confirmarCierre, setConfirmarCierre] = useState(false);
@@ -105,6 +107,7 @@ export function FileImporterModal({ isOpen, onClose, legalEntityId, bankAccountI
     setPdfQueue([]);
     setPreviewError(null);
     setConfirmandoPdf(false);
+    setPdfsReintentoOcr({});
   };
 
   const handleClose = () => {
@@ -153,9 +156,11 @@ export function FileImporterModal({ isOpen, onClose, legalEntityId, bankAccountI
       setStatus('working');
       cancelRef.current = false;
       setOutcomes([]);
+      setPdfsReintentoOcr({});
       const results: FileOutcome[] = [];
 
       const pendientesPdf: PdfPreviewState[] = [];
+      const fallidosPdf: Record<string, File> = {};
 
       for (let i = 0; i < list.length; i++) {
         if (cancelRef.current) {
@@ -167,7 +172,7 @@ export function FileImporterModal({ isOpen, onClose, legalEntityId, bankAccountI
         setMessage(`Procesando ${file.name}...`);
 
         try {
-          // PDF: primero capa de texto incrustada (pdf.js); OCR solo si no hay texto útil.
+          // PDF: capa de texto incrustada primero, o conversión directa a imagen + OCR si el usuario lo activó.
           // Se detiene en vista previa editable antes de guardar en base de datos.
           if (lower.endsWith('.pdf')) {
             const extraido = await extraerMovimientosPdf(file, {
@@ -177,6 +182,7 @@ export function FileImporterModal({ isOpen, onClose, legalEntityId, bankAccountI
               parsear: parsearTextoOcr,
               onMensaje: setMessage,
               onProgreso: setProgress,
+              forzarOcr: forzarOcrImagen,
             });
             const { parseResult, contenido, etiqueta } = extraido;
             pendientesPdf.push({
@@ -252,6 +258,9 @@ export function FileImporterModal({ isOpen, onClose, legalEntityId, bankAccountI
             throw new Error('Extensión no soportada. Usa .csv, .txt, .xml o .pdf (OCR).');
           }
         } catch (err) {
+          if (lower.endsWith('.pdf') && !forzarOcrImagen) {
+            fallidosPdf[file.name] = file;
+          }
           results.push({
             fileName: file.name,
             kind: 'error',
@@ -266,6 +275,7 @@ export function FileImporterModal({ isOpen, onClose, legalEntityId, bankAccountI
         setProgress(Math.round(((i + 1) / list.length) * 100));
         setOutcomes([...results]);
       }
+      setPdfsReintentoOcr(fallidosPdf);
 
       if (pendientesPdf.length > 0) {
         setPdfQueue(pendientesPdf);
@@ -323,7 +333,56 @@ export function FileImporterModal({ isOpen, onClose, legalEntityId, bankAccountI
         setMessage(mensajeFinal);
       }
     },
-    [user, activeOrganization, legalEntityId, bankAccountId]
+    [user, activeOrganization, legalEntityId, bankAccountId, forzarOcrImagen]
+  );
+
+  const reintentarPdfComoImagen = useCallback(
+    async (file: File) => {
+      setStatus('working');
+      setProgress(5);
+      setMessage(`${file.name}: convirtiendo PDF a imagen para OCR…`);
+      try {
+        const extraido = await extraerMovimientosPdf(file, {
+          extraerTexto: extraerTextoPdf,
+          ejecutarOcr: procesarPdfOcr,
+          parsear: parsearTextoOcr,
+          onMensaje: setMessage,
+          onProgreso: setProgress,
+          forzarOcr: true,
+        });
+        setOutcomes((prev) => prev.filter((o) => o.fileName !== file.name));
+        setPdfsReintentoOcr((prev) => {
+          const copia = { ...prev };
+          delete copia[file.name];
+          return copia;
+        });
+        setPdfQueue((prev) => [
+          ...prev,
+          {
+            fileName: file.name,
+            fileSize: file.size,
+            contenido: extraido.contenido,
+            etiqueta: extraido.etiqueta,
+            parseResult: extraido.parseResult,
+            rows: crearFilasDesdeParseResult(extraido.parseResult),
+          },
+        ]);
+        setPreviewError(null);
+        setStatus('preview');
+        setMessage(`Revisa y confirma los movimientos extraídos de ${file.name}.`);
+      } catch (err) {
+        setOutcomes((prev) =>
+          prev.map((o) =>
+            o.fileName === file.name
+              ? { ...o, message: err instanceof Error ? err.message : String(err) }
+              : o,
+          ),
+        );
+        setStatus('done');
+        setMessage(`No se pudieron extraer movimientos de ${file.name} mediante imagen OCR.`);
+      }
+    },
+    [],
   );
 
   const previewActual = pdfQueue[0] ?? null;
@@ -559,6 +618,22 @@ export function FileImporterModal({ isOpen, onClose, legalEntityId, bankAccountI
           </p>
         </label>
 
+        <label className="mt-space-sm flex items-start gap-2.5 rounded-xl border border-outline-variant/70 bg-surface-container-low px-3 py-2.5 cursor-pointer select-none">
+          <input
+            type="checkbox"
+            checked={forzarOcrImagen}
+            disabled={status === 'working'}
+            onChange={(e) => setForzarOcrImagen(e.target.checked)}
+            className="mt-0.5 h-4 w-4 rounded border-outline-variant accent-secondary"
+          />
+          <span className="text-xs leading-snug text-on-surface">
+            <span className="font-medium">Convertir PDF a imagen antes de extraer (OCR directo)</span>
+            <span className="block text-on-surface-variant">
+              Recomendado si el estado de cuenta tiene columnas complejas o si la lectura de texto digital falló.
+            </span>
+          </span>
+        </label>
+
         {status !== 'idle' && (
           <div className="mt-space-md space-y-space-xs">
             <div className="w-full bg-surface-container-high h-2 rounded-full overflow-hidden">
@@ -773,6 +848,15 @@ export function FileImporterModal({ isOpen, onClose, legalEntityId, bankAccountI
               >
                 <p className="font-label-md break-all">{o.fileName}</p>
                 <p className="font-body-sm text-on-surface-variant">{o.message}</p>
+                {o.kind === 'error' && pdfsReintentoOcr[o.fileName] && status !== 'working' && (
+                  <button
+                    type="button"
+                    onClick={() => void reintentarPdfComoImagen(pdfsReintentoOcr[o.fileName]!)}
+                    className="mt-2 inline-flex items-center rounded-lg border border-secondary/40 bg-secondary-container/40 px-3 py-1.5 text-xs font-medium text-on-secondary-container hover:bg-secondary-container/70"
+                  >
+                    Reintentar convirtiendo PDF a imagen (OCR)
+                  </button>
+                )}
 
                 {o.parseErrors.length > 0 && (
                   <details className="mt-space-xs">

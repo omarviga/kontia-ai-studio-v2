@@ -60,6 +60,8 @@ export interface DependenciasExtraccionPdf {
   onMensaje?: (mensaje: string) => void;
   onProgreso?: (porcentaje: number) => void;
   minCaracteresTexto?: number;
+  /** Omite la capa de texto y AnyDoc; renderiza cada página PDF a imagen y ejecuta OCR directo. */
+  forzarOcr?: boolean | undefined;
 }
 
 /**
@@ -203,6 +205,28 @@ export async function extraerMovimientosPdf(
 ): Promise<ResultadoExtraccionPdf> {
   const parsear = deps.parsear ?? ((texto, opts) => parsearTextoOcr(texto, opts));
   const minChars = deps.minCaracteresTexto ?? 40;
+
+  if (deps.forzarOcr) {
+    deps.onMensaje?.(`${file.name}: convirtiendo PDF a imagen para extracción OCR directa…`);
+    const ocr = await deps.ejecutarOcr(file, (p) => {
+      deps.onMensaje?.(`${file.name}: ${p.mensaje}`);
+      deps.onProgreso?.(Math.min(95, p.porcentaje));
+    });
+    const desdeOcr = parsear(ocr.texto, { origen: 'ocr' });
+    if (desdeOcr.transactions.length === 0) {
+      throw new Error(
+        'No se reconocieron movimientos al convertir el PDF a imagen. ' +
+          'Verifica que el estado de cuenta sea legible o usa el CSV/TXT del banco.'
+      );
+    }
+    return {
+      parseResult: desdeOcr,
+      contenido: ocr.texto,
+      etiqueta: `PDF imagen → OCR (${ocr.paginas} pág., ${ocr.ms} ms)`,
+      origen: 'ocr',
+      usoOcr: true,
+    };
+  }
 
   deps.onMensaje?.(`${file.name}: leyendo capa de texto del PDF…`);
   let capaTexto: ResultadoTextoPdf | null = null;

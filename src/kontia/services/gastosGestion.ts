@@ -30,6 +30,10 @@ import { generarUuid } from '@/kontia/lib/uuid';
 import { registrarDecisionAudit } from './auditDecision';
 import { postearAsiento } from './posteoService';
 import { CATEGORIAS_GASTO, type CategoriaGasto } from './gastosService';
+import {
+  conCompatSatPolizaType,
+  sinCampoSatPolizaType,
+} from './contabilidad/journalPolizaCompat';
 
 export type ComprobanteTipo = 'cfdi' | 'ticket' | 'extranjero' | 'sin_comprobante';
 export const COMPROBANTES: ComprobanteTipo[] = [
@@ -1592,7 +1596,7 @@ export async function contabilizarReporte(entrada: {
   let ultimoError = '';
   for (let intento = 0; intento < 3 && !insertada; intento++) {
     const numero = await siguienteNumeroAsiento(String(actual.legal_entity_id), 'egreso');
-    const { error } = await sb.from('journal_entries').insert({
+    const payloadEntry = {
       id: entryId,
       organization_id: entrada.organizationId,
       legal_entity_id: String(actual.legal_entity_id),
@@ -1604,7 +1608,11 @@ export async function contabilizarReporte(entrada: {
       concept: concepto,
       status: 'draft',
       created_by: userId,
-    });
+    };
+    const { error } = await conCompatSatPolizaType(
+      () => sb.from('journal_entries').insert(payloadEntry),
+      () => sb.from('journal_entries').insert(sinCampoSatPolizaType(payloadEntry)),
+    );
     if (!error) {
       insertada = true;
       break;

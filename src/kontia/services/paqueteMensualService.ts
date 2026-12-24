@@ -12,6 +12,10 @@
  */
 import { getSupabase } from '@/kontia/lib/supabase';
 import {
+  conCompatSatPolizaType,
+  resolverSatPolizaTypeOpcional,
+} from './contabilidad/journalPolizaCompat';
+import {
   calcularIvaSugerido,
   calcularIsrSugerido,
   calcularCoeficienteUtilidad,
@@ -217,14 +221,25 @@ export async function cargarPaqueteMensual(entrada: {
   // 2. Balanza del período: pólizas contabilizadas + sus partidas + cuentas.
   const [{ data: polizas }, { data: cuentas }] = await Promise.all([
     periodo
-      ? sb
-          .from('journal_entries')
-          .select('id, entry_date, entry_number, sat_poliza_type, concept, status')
-          .eq('organization_id', organizationId)
-          .eq('legal_entity_id', legalEntityId)
-          .eq('fiscal_period_id', String(periodo.id))
-          .eq('status', 'posted')
-      : Promise.resolve({ data: [] as Array<Record<string, unknown>> }),
+      ? conCompatSatPolizaType(
+          () =>
+            sb
+              .from('journal_entries')
+              .select('id, entry_date, entry_number, sat_poliza_type, concept, status')
+              .eq('organization_id', organizationId)
+              .eq('legal_entity_id', legalEntityId)
+              .eq('fiscal_period_id', String(periodo.id))
+              .eq('status', 'posted'),
+          () =>
+            sb
+              .from('journal_entries')
+              .select('id, entry_date, entry_number, entry_type, concept, status')
+              .eq('organization_id', organizationId)
+              .eq('legal_entity_id', legalEntityId)
+              .eq('fiscal_period_id', String(periodo.id))
+              .eq('status', 'posted'),
+        )
+      : Promise.resolve({ data: [] as Array<Record<string, unknown>>, error: null }),
     sb
       .from('chart_of_accounts')
       .select('id, account_code, account_name, account_type, sat_grouping_code, tax_role, is_active, parent_account_id')
@@ -379,7 +394,7 @@ export async function cargarPaqueteMensual(entrada: {
         id: String(p.id),
         entry_date: String(p.entry_date ?? '').slice(0, 10),
         entry_number: Number(p.entry_number ?? 0),
-        sat_poliza_type: String(p.sat_poliza_type ?? ''),
+        sat_poliza_type: resolverSatPolizaTypeOpcional(p as Record<string, unknown>) ?? '',
         concept: String(p.concept ?? ''),
         status: String(p.status ?? ''),
       })),

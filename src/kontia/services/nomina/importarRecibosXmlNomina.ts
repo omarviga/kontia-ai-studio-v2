@@ -16,6 +16,7 @@
  *      entre pestañas o usuarios concurrentes.
  */
 import { MAX_BYTES_ARCHIVO, MAX_BYTES_LOTE, MAX_BYTES_ZIP } from "@/kontia/lib/limitesImportacion";
+import { ejecutarEnCola } from "@/kontia/lib/colaConcurrencia";
 import { extraerXmlDeZip } from "@/kontia/lib/zipImport";
 import { sha256Hex } from "@/kontia/services/bandejaInteligente/dfn";
 import {
@@ -25,6 +26,9 @@ import {
 } from "@/kontia/services/xml/detectarDuplicadosLote";
 import { detectarTipoCfdi, enrutarYGuardarCfdiXml } from "@/kontia/services/xml/enrutarCfdiXml";
 import { parsearNomina12 } from "./parserNomina12";
+
+const DECODER_UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+const ENCODER_UTF8 = new TextEncoder();
 
 export const MAX_RECIBOS_NOMINA_LOTE = 500;
 
@@ -158,7 +162,7 @@ async function leerTextoArchivo(file: File): Promise<string> {
     return (await file.text()).replace(/^\uFEFF/, "");
   }
   const bytes = await leerBytesArchivo(file);
-  return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  return DECODER_UTF8.decode(bytes);
 }
 
 /**
@@ -174,69 +178,96 @@ export async function prepararPaqueteRecibosNomina(params: {
   onProgress?: ((progreso: ProgresoPaqueteNomina) => void) | undefined;
   signal?: AbortSignal | undefined;
 }): Promise<VistaPreviaPaqueteNomina> {
-  const xmls: Array<{ name: string; xml: string }> = [];
+  const xmls: Array<{ name: string; xml: string; byteLength: number }> = [];
   const erroresLectura: ItemPaqueteReciboNomina[] = [];
   let bytesTotales = 0;
 
-  for (const file of params.files) {
-    if (params.signal?.aborted) break;
-    if (/\.zip$/i.test(file.name)) {
-      try {
-        const bytes = await leerBytesArchivo(file);
-        if (!bytes.length || bytes.length > MAX_BYTES_ZIP) {
-          throw new Error(`ZIP vacío o mayor a ${Math.round(MAX_BYTES_ZIP / 1024 / 1024)} MB.`);
+  const lecturas = await ejecutarEnCola(
+    params.files,
+    { concurrencia: 8, signal: params.signal },
+    async (file) => {
+      if (/\.zip$/i.test(file.name)) {
+        try {
+          const bytes = await leerBytesArchivo(file);
+          if (!bytes.length || bytes.length > MAX_BYTES_ZIP) {
+            throw new Error(`ZIP vacío o mayor a ${Math.round(MAX_BYTES_ZIP / 1024 / 1024)} MB.`);
+          }
+          const extraidos = extraerXmlDeZip(bytes);
+          if (extraidos.length === 0) {
+            return {
+              xmls: [] as Array<{ name: string; xml: string; byteLength: number }>,
+              errorItem: {
+                index: -1,
+                nombreArchivo: file.name,
+                estado: "error" as const,
+                error: "El archivo ZIP no contiene archivos .xml.",
+              },
+            };
+          }
+          return {
+            xmls: extraidos.map((x) => ({
+              name: x.name,
+              xml: x.xml,
+              byteLength: x.byteLength ?? ENCODER_UTF8.encode(x.xml).length,
+            })),
+            errorItem: null,
+          };
+        } catch (e) {
+          return {
+            xmls: [] as Array<{ name: string; xml: string; byteLength: number }>,
+            errorItem: {
+              index: -1,
+              nombreArchivo: file.name,
+              estado: "error" as const,
+              error: `ZIP inválido: ${e instanceof Error ? e.message : String(e)}`,
+            },
+          };
         }
-        const extraidos = extraerXmlDeZip(bytes);
-        if (extraidos.length === 0) {
-          erroresLectura.push({
+      }
+
+      if (!/\.xml$/i.test(file.name)) {
+        return {
+          xmls: [] as Array<{ name: string; xml: string; byteLength: number }>,
+          errorItem: {
             index: -1,
             nombreArchivo: file.name,
-            estado: "error",
-            error: "El archivo ZIP no contiene archivos .xml.",
-          });
-          continue;
+            estado: "error" as const,
+            error: "Formato no compatible. Solo se aceptan archivos .xml o .zip.",
+          },
+        };
+      }
+
+      try {
+        if (!file.size || file.size > MAX_BYTES_ARCHIVO) {
+          throw new Error(
+            `Archivo vacío o mayor a ${Math.round(MAX_BYTES_ARCHIVO / 1024 / 1024)} MB.`,
+          );
         }
-        for (const x of extraidos) {
-          bytesTotales += x.xml.length;
-          xmls.push({ name: x.name, xml: x.xml });
-        }
+        const xml = await leerTextoArchivo(file);
+        return {
+          xmls: [{ name: file.name, xml, byteLength: file.size }],
+          errorItem: null,
+        };
       } catch (e) {
-        erroresLectura.push({
-          index: -1,
-          nombreArchivo: file.name,
-          estado: "error",
-          error: `ZIP inválido: ${e instanceof Error ? e.message : String(e)}`,
-        });
+        return {
+          xmls: [] as Array<{ name: string; xml: string; byteLength: number }>,
+          errorItem: {
+            index: -1,
+            nombreArchivo: file.name,
+            estado: "error" as const,
+            error: e instanceof Error ? e.message : String(e),
+          },
+        };
       }
-      continue;
-    }
+    },
+  );
 
-    if (!/\.xml$/i.test(file.name)) {
-      erroresLectura.push({
-        index: -1,
-        nombreArchivo: file.name,
-        estado: "error",
-        error: "Formato no compatible. Solo se aceptan archivos .xml o .zip.",
-      });
-      continue;
-    }
-
-    try {
-      if (!file.size || file.size > MAX_BYTES_ARCHIVO) {
-        throw new Error(
-          `Archivo vacío o mayor a ${Math.round(MAX_BYTES_ARCHIVO / 1024 / 1024)} MB.`,
-        );
-      }
-      const xml = await leerTextoArchivo(file);
-      bytesTotales += xml.length;
-      xmls.push({ name: file.name, xml });
-    } catch (e) {
-      erroresLectura.push({
-        index: -1,
-        nombreArchivo: file.name,
-        estado: "error",
-        error: e instanceof Error ? e.message : String(e),
-      });
+  for (const lec of lecturas) {
+    if (!lec) continue;
+    if (lec.errorItem) erroresLectura.push(lec.errorItem);
+    for (const x of lec.xmls) {
+      bytesTotales += x.byteLength;
+      xmls.push(x);
     }
   }
 
@@ -258,82 +289,91 @@ export async function prepararPaqueteRecibosNomina(params: {
     items.push({ ...errItem, index: items.length });
   }
 
+  const baseIndex = items.length;
   const totalXml = xmls.length;
-  for (let i = 0; i < totalXml; i++) {
-    if (params.signal?.aborted) break;
-    const entry = xmls[i];
-    if (!entry) continue;
-    const { name, xml } = entry;
-    const idx = items.length;
-    try {
-      if (!xml.trim()) throw new Error("El archivo XML está vacío.");
-      const byteLen = new TextEncoder().encode(xml).length;
-      if (byteLen > MAX_BYTES_ARCHIVO) {
-        throw new Error(`Supera ${Math.round(MAX_BYTES_ARCHIVO / 1024 / 1024)} MB por XML.`);
+  const procesados = await ejecutarEnCola(
+    xmls,
+    {
+      concurrencia: 8,
+      signal: params.signal,
+      cederCada: 16,
+      onAvance: (hechos, total) => {
+        if (params.onProgress && (hechos === total || hechos % 10 === 0)) {
+          params.onProgress({ hechos, total, fase: "leyendo" });
+        }
+      },
+    },
+    async ({ name, xml, byteLength }, i): Promise<ItemPaqueteReciboNomina> => {
+      const idx = baseIndex + i;
+      try {
+        if (!xml.trim()) throw new Error("El archivo XML está vacío.");
+        if (byteLength > MAX_BYTES_ARCHIVO) {
+          throw new Error(`Supera ${Math.round(MAX_BYTES_ARCHIVO / 1024 / 1024)} MB por XML.`);
+        }
+
+        const tipo = detectarTipoCfdi(xml);
+        if (tipo !== "N") {
+          throw new Error(
+            `Tipo ${tipo} no corresponde a recibo de nómina (este importador solo admite CFDI tipo N).`,
+          );
+        }
+
+        const parsed = parsearNomina12(xml, {
+          tenantId: params.organizationId,
+          estatusSAT: "VIGENTE",
+        });
+
+        const uuid = parsed.document.documentId.trim().toUpperCase();
+        if (!UUID_REGEX.test(uuid)) {
+          throw new Error(`UUID inválido o ausente en TimbreFiscalDigital (${uuid || "vacío"}).`);
+        }
+
+        const rfcEmisor = (parsed.document.rfcEmisor ?? "").trim().toUpperCase();
+        const rfcReceptor = (parsed.document.rfcReceptor ?? "").trim().toUpperCase();
+        if (rfcNorm && rfcEmisor !== rfcNorm && rfcReceptor !== rfcNorm) {
+          throw new Error(
+            `El recibo no corresponde a la empresa activa (${rfcNorm}); emisor ${rfcEmisor || "—"}.`,
+          );
+        }
+
+        const xmlHash = sha256Hex(xml);
+        const fechaPago = parsed.document.fechaPago || parsed.document.fechaEmision.slice(0, 10);
+        const periodo = /^\d{4}-\d{2}/.test(fechaPago) ? fechaPago.slice(0, 7) : undefined;
+        const isrRetenido = parsed.deductions
+          .filter((d) => String(d.code).padStart(3, "0") === "002")
+          .reduce((acc, d) => acc + (d.amount ?? 0), 0);
+
+        return {
+          index: idx,
+          nombreArchivo: name,
+          estado: "nuevo",
+          xml,
+          uuid,
+          xmlHash,
+          periodo,
+          fechaPago,
+          rfcEmisor,
+          rfcReceptor,
+          nombreReceptor: parsed.document.nombreReceptor ?? "",
+          numEmpleado: parsed.employee?.employeeNumber ?? "",
+          percepciones: parsed.totals.totalEarnings,
+          deducciones: parsed.totals.totalDeductions,
+          isrRetenido: Math.round(isrRetenido * 100) / 100,
+          neto: parsed.totals.netAmount,
+        };
+      } catch (e) {
+        return {
+          index: idx,
+          nombreArchivo: name,
+          estado: "error",
+          error: e instanceof Error ? e.message : String(e),
+        };
       }
+    },
+  );
 
-      const tipo = detectarTipoCfdi(xml);
-      if (tipo !== "N") {
-        throw new Error(
-          `Tipo ${tipo} no corresponde a recibo de nómina (este importador solo admite CFDI tipo N).`,
-        );
-      }
-
-      const parsed = parsearNomina12(xml, {
-        tenantId: params.organizationId,
-        estatusSAT: "VIGENTE",
-      });
-
-      const uuid = parsed.document.documentId.trim().toUpperCase();
-      if (!UUID_REGEX.test(uuid)) {
-        throw new Error(`UUID inválido o ausente en TimbreFiscalDigital (${uuid || "vacío"}).`);
-      }
-
-      const rfcEmisor = (parsed.document.rfcEmisor ?? "").trim().toUpperCase();
-      const rfcReceptor = (parsed.document.rfcReceptor ?? "").trim().toUpperCase();
-      if (rfcNorm && rfcEmisor !== rfcNorm && rfcReceptor !== rfcNorm) {
-        throw new Error(
-          `El recibo no corresponde a la empresa activa (${rfcNorm}); emisor ${rfcEmisor || "—"}.`,
-        );
-      }
-
-      const xmlHash = sha256Hex(xml);
-      const fechaPago = parsed.document.fechaPago || parsed.document.fechaEmision.slice(0, 10);
-      const periodo = /^\d{4}-\d{2}/.test(fechaPago) ? fechaPago.slice(0, 7) : undefined;
-      const isrRetenido = parsed.deductions
-        .filter((d) => String(d.code).padStart(3, "0") === "002")
-        .reduce((acc, d) => acc + (d.amount ?? 0), 0);
-
-      items.push({
-        index: idx,
-        nombreArchivo: name,
-        estado: "nuevo",
-        xml,
-        uuid,
-        xmlHash,
-        periodo,
-        fechaPago,
-        rfcEmisor,
-        rfcReceptor,
-        nombreReceptor: parsed.document.nombreReceptor ?? "",
-        numEmpleado: parsed.employee?.employeeNumber ?? "",
-        percepciones: parsed.totals.totalEarnings,
-        deducciones: parsed.totals.totalDeductions,
-        isrRetenido: Math.round(isrRetenido * 100) / 100,
-        neto: parsed.totals.netAmount,
-      });
-    } catch (e) {
-      items.push({
-        index: idx,
-        nombreArchivo: name,
-        estado: "error",
-        error: e instanceof Error ? e.message : String(e),
-      });
-    }
-
-    if (params.onProgress && (i === totalXml - 1 || (i + 1) % 10 === 0)) {
-      params.onProgress({ hechos: i + 1, total: totalXml, fase: "leyendo" });
-    }
+  for (const item of procesados) {
+    if (item) items.push(item);
   }
 
   return verificarDuplicadosPaqueteNomina({
@@ -501,44 +541,44 @@ export async function confirmarPaqueteRecibosNomina(params: {
   const errores: ResultadoConfirmacionNomina["errores"] = [];
   const uuidsImportados: string[] = [];
 
-  const CONCURRENCIA = 4;
   params.onProgress?.({ hechos: 0, total: aGuardar.length, fase: "importando" });
 
-  for (let i = 0; i < aGuardar.length; i += CONCURRENCIA) {
-    if (params.signal?.aborted) break;
-    const bloque = aGuardar.slice(i, i + CONCURRENCIA);
-    await Promise.all(
-      bloque.map(async (item) => {
-        try {
-          const res = await guardar({
-            name: item.nombreArchivo,
-            xml: item.xml ?? "",
-            organizationId: params.organizationId,
-            legalEntityId: params.legalEntityId,
-            userId: params.userId,
-            rfc: params.rfcEmpresa,
-          });
-          if (res.status === "existing") {
-            extraOmitidos++;
-          } else {
-            importados++;
-            if (res.uuid) uuidsImportados.push(res.uuid.toUpperCase());
-          }
-        } catch (e) {
-          errores.push({
-            nombreArchivo: item.nombreArchivo,
-            uuid: item.uuid,
-            motivo: e instanceof Error ? e.message : String(e),
-          });
+  await ejecutarEnCola(
+    aGuardar,
+    {
+      concurrencia: 8,
+      signal: params.signal,
+      onAvance: (hechos, total) => {
+        if (params.onProgress && (hechos === total || hechos % 5 === 0)) {
+          params.onProgress({ hechos, total, fase: "importando" });
         }
-      }),
-    );
-    params.onProgress?.({
-      hechos: Math.min(i + CONCURRENCIA, aGuardar.length),
-      total: aGuardar.length,
-      fase: "importando",
-    });
-  }
+      },
+    },
+    async (item) => {
+      try {
+        const res = await guardar({
+          name: item.nombreArchivo,
+          xml: item.xml ?? "",
+          organizationId: params.organizationId,
+          legalEntityId: params.legalEntityId,
+          userId: params.userId,
+          rfc: params.rfcEmpresa,
+        });
+        if (res.status === "existing") {
+          extraOmitidos++;
+        } else {
+          importados++;
+          if (res.uuid) uuidsImportados.push(res.uuid.toUpperCase());
+        }
+      } catch (e) {
+        errores.push({
+          nombreArchivo: item.nombreArchivo,
+          uuid: item.uuid,
+          motivo: e instanceof Error ? e.message : String(e),
+        });
+      }
+    },
+  );
 
   return {
     importados,

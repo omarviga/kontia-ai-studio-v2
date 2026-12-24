@@ -25,13 +25,12 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   correspondenciaActiva,
+  inicializarCuentasBancoCatalogo,
+  listarCuentasActivoCatalogo,
   vincularCuentaBancaria,
+  type CuentaActivoBanco,
   type VinculoBancario,
 } from '@/kontia/services/contabilidad/correspondenciaBancaria';
-import {
-  listarCuentasCatalogo,
-  type CuentaCatalogo,
-} from '@/kontia/services/contabilidad/clasificacionAsistidaService';
 import type { BankAccount } from '@/kontia/types/kontia';
 import { Alert } from '@/kontia/components/ui/alert';
 import { Button } from '@/kontia/components/ui/button';
@@ -48,9 +47,11 @@ export function CorrespondenciaBancariaPanel({
   bankAccounts: BankAccount[];
 }) {
   const [loading, setLoading] = useState(true);
+  const [inicializando, setInicializando] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [vinculos, setVinculos] = useState<VinculoBancario[]>([]);
-  const [cuentasActivo, setCuentasActivo] = useState<CuentaCatalogo[]>([]);
+  const [cuentasActivo, setCuentasActivo] = useState<CuentaActivoBanco[]>([]);
+  const [inactivasCount, setInactivasCount] = useState(0);
   const [seleccion, setSeleccion] = useState<Record<string, string>>({});
   const [guardando, setGuardando] = useState<Record<string, boolean>>({});
   const [mensaje, setMensaje] = useState<{ texto: string; tono: 'success' | 'error' } | null>(null);
@@ -62,10 +63,11 @@ export function CorrespondenciaBancariaPanel({
     try {
       const [v, catalogo] = await Promise.all([
         correspondenciaActiva(legalEntityId),
-        listarCuentasCatalogo(organizationId, legalEntityId),
+        listarCuentasActivoCatalogo(organizationId, legalEntityId),
       ]);
       setVinculos(v);
-      setCuentasActivo(catalogo.filter((c) => c.type === 'asset'));
+      setCuentasActivo(catalogo.cuentas);
+      setInactivasCount(catalogo.inactivasCount);
       const inicial: Record<string, string> = {};
       for (const link of v) inicial[link.bankAccountId] = link.accountId;
       setSeleccion(inicial);
@@ -81,6 +83,42 @@ export function CorrespondenciaBancariaPanel({
   }, [cargar]);
 
   const vinculoPorCuenta = new Map(vinculos.map((v) => [v.bankAccountId, v]));
+
+  async function inicializarCatalogo() {
+    setInicializando(true);
+    setMensaje(null);
+    try {
+      const primera = bankAccounts[0];
+      const etiqueta = primera ? `${primera.bank_name} ${primera.account_number}` : undefined;
+      const res = await inicializarCuentasBancoCatalogo({
+        organizationId,
+        legalEntityId,
+        ...(etiqueta ? { bankAccountLabel: etiqueta } : {}),
+      });
+      setCuentasActivo(res.cuentas);
+      setInactivasCount(res.inactivasCount);
+      if (res.cuentaSugeridaId) {
+        setSeleccion((prev) => {
+          const next = { ...prev };
+          for (const b of bankAccounts) {
+            if (!next[b.id]) next[b.id] = res.cuentaSugeridaId!;
+          }
+          return next;
+        });
+      }
+      setMensaje({
+        texto: 'Catálogo base y cuenta de Bancos (102.01) listos. Ya puedes guardar el vínculo de cada cuenta.',
+        tono: 'success',
+      });
+    } catch (e) {
+      setMensaje({
+        texto: `No se pudo inicializar el catálogo: ${e instanceof Error ? e.message : String(e)}`,
+        tono: 'error',
+      });
+    } finally {
+      setInicializando(false);
+    }
+  }
 
   async function guardar(bankAccountId: string) {
     const accountId = seleccion[bankAccountId];
@@ -158,6 +196,32 @@ export function CorrespondenciaBancariaPanel({
       {mensaje && (
         <div className="mt-3">
           <Alert tone={mensaje.tono === 'success' ? 'success' : 'danger'}>{mensaje.texto}</Alert>
+        </div>
+      )}
+
+      {cuentasActivo.length === 0 && (
+        <div className="mt-3">
+          <Alert
+            tone="warning"
+            title={
+              inactivasCount > 0
+                ? `Hay ${inactivasCount} cuenta(s) de activo inactivas en el catálogo`
+                : 'No hay cuentas de activo en el catálogo de esta empresa'
+            }
+            action={
+              <Button
+                variant="primary"
+                size="sm"
+                disabled={inicializando}
+                onClick={() => void inicializarCatalogo()}
+              >
+                {inicializando ? 'Creando…' : 'Crear catálogo base y cuenta de Bancos'}
+              </Button>
+            }
+          >
+            Inicializa las cuentas estándar (incluida Bancos 102.01) para poder vincular tus
+            cuentas bancarias y generar pólizas.
+          </Alert>
         </div>
       )}
 
