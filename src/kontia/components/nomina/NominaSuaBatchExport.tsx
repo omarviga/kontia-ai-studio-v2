@@ -7,7 +7,7 @@
  * datos ficticios ni cuotas patronales inventadas.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertCircle, Download, FileText, RefreshCw } from "lucide-react";
+import { AlertCircle, CreditCard, Download, FileText, RefreshCw } from "lucide-react";
 import { Link } from "react-router-dom";
 import { Button } from "@/kontia/components/ui/button";
 import {
@@ -23,13 +23,18 @@ import {
 } from "@/kontia/services/nominaService";
 import {
   construirBatchNominaTxt,
-  enriquecerClabesDesdeDispersion,
   esClabeValida,
   esRfcValido,
   resumirRecibosParaBatch,
   type FormatoBatchNominaTxt,
   type LineaDispersionConFecha,
 } from "@/kontia/services/nominaBatchTxt";
+import {
+  cargarCatalogoClabes,
+  combinarClabesConCatalogo,
+  type RegistroClabeTrabajador,
+} from "@/kontia/services/nominaClabeCatalogo";
+import { NominaClabeCatalogoPanel } from "@/kontia/components/nomina/NominaClabeCatalogoPanel";
 
 const EMPTY_DISPERSIONES: DispersionListada[] = [];
 
@@ -68,7 +73,13 @@ export function NominaSuaBatchExport({
   const [formato, setFormato] = useState<FormatoBatchNominaTxt>("detalle_tsv");
   const [error, setError] = useState<string | null>(null);
   const [mensaje, setMensaje] = useState<string | null>(null);
+  const [catalogoClabes, setCatalogoClabes] = useState<RegistroClabeTrabajador[]>([]);
+  const [mostrarCatalogo, setMostrarCatalogo] = useState(false);
   const requestIdRef = useRef(0);
+
+  useEffect(() => {
+    setCatalogoClabes(cargarCatalogoClabes(legalEntityId));
+  }, [legalEntityId]);
 
   const dispersionesKey = useMemo(
     () => dispersiones.map((d) => `${d.id}:${d.period_date}:${d.total}:${d.lineas}`).join("|"),
@@ -167,8 +178,13 @@ export function NominaSuaBatchExport({
   }, [recibosDelPeriodo, fechaPagoSel]);
 
   const clabesPorRecibo = useMemo(
-    () => enriquecerClabesDesdeDispersion(recibosFiltrados, lineasDispersion),
-    [recibosFiltrados, lineasDispersion],
+    () => combinarClabesConCatalogo(recibosFiltrados, lineasDispersion, catalogoClabes),
+    [recibosFiltrados, lineasDispersion, catalogoClabes],
+  );
+
+  const recibosSinClabe = useMemo(
+    () => recibosFiltrados.filter((r) => !esClabeValida(clabesPorRecibo.get(r.id))),
+    [recibosFiltrados, clabesPorRecibo],
   );
 
   const resumen = useMemo(
@@ -254,7 +270,16 @@ export function NominaSuaBatchExport({
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!legalEntityId}
+            onClick={() => setMostrarCatalogo((v) => !v)}
+          >
+            <CreditCard size={14} className="mr-1.5" />
+            Catálogo CLABEs ({catalogoClabes.length})
+          </Button>
           <Button
             size="sm"
             variant="outline"
@@ -366,11 +391,29 @@ export function NominaSuaBatchExport({
               El layout bancario de 6 campos exige CLABE real de 18 dígitos, RFC válido y neto mayor
               que $0.00 en cada fila. Faltan datos en {resumen.sinClabeValida} recibo(s) sin CLABE
               (los CFDI de nómina normalmente no incluyen la CLABE del trabajador). Usa el formato{" "}
-              <strong>Detalle nómina (TSV con encabezados)</strong> o importa primero la dispersión
-              bancaria con CLABEs reales.
+              <strong>Detalle nómina (TSV con encabezados)</strong>, captura las cuentas en{" "}
+              <button
+                type="button"
+                className="underline font-semibold"
+                onClick={() => setMostrarCatalogo(true)}
+              >
+                Catálogo CLABEs
+              </button>{" "}
+              o importa la dispersión bancaria con CLABEs reales.
             </p>
           </div>
         )}
+
+      {mostrarCatalogo && legalEntityId && (
+        <NominaClabeCatalogoPanel
+          legalEntityId={legalEntityId}
+          empresaRfc={empresaRfc}
+          registros={catalogoClabes}
+          recibosSinClabe={recibosSinClabe}
+          lineasDispersion={lineasDispersion}
+          onChange={setCatalogoClabes}
+        />
+      )}
 
       {!cargando &&
         recibosFiltrados.length > 0 &&

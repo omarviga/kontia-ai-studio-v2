@@ -1,10 +1,28 @@
 // @ts-nocheck -- migrated KONTIA code, typed under its original looser tsconfig
-import { calcularCuotasMensuales, calcularSBC, CEAV_2026, diasVacacionesLFT, factorIntegracion,
-  redondear2, tasaCEAV, TASA_APORTACION_INFONAVIT_PCT, TASA_CEAV_OBR_PCT, TASA_RETIRO_PAT_PCT } from './imssCalculo';
+import {
+  calcularCuotasMensuales,
+  calcularSBC,
+  CEAV_POR_ANIO,
+  diasVacacionesLFT,
+  factorIntegracion,
+  redondear2,
+  tasaCEAV,
+  TASA_APORTACION_INFONAVIT_PCT,
+  TASA_CEAV_OBR_PCT,
+  TASA_RETIRO_PAT_PCT,
+} from './imssCalculo';
+import {
+  esEjercicioSoportado,
+  extraerEjercicioDeFecha,
+  obtenerParametrosEjercicio,
+  resolverSubsidioParaFecha,
+  resolverUmaParaFecha,
+} from '../data/parametrosFiscales';
 import { salariosMinimos2026 } from '../data/salariosMinimos2026';
 
 const tasas = [1.92, 6.4, 10.88, 16, 17.92, 21.36, 23.52, 30, 32, 34, 35];
-// Anexo 8 RMF 2026 (DOF 28/12/2025): B.I (diaria), B.II (semanal), B.III (decenal), B.II × 2 (catorcenal 14 días), B.IV (quincenal) y B.V (mensual).
+// Anexo 8 RMF 2026 (DOF 28/12/2025) — aplicable también en 2027 conforme a Art. 152 LISR
+// mientras no se supere el 10% de inflación acumulada (sujeto a confirmación final DOF).
 const tarifas = {
   diario: [[0.01,0],[27.79,0.53],[235.82,13.85],[414.42,33.28],[481.74,44.05],[576.77,61.08],[1163.26,186.35],[1833.45,343.98],[3500.36,844.05],[4667.14,1217.42],[14001.39,4391.07]],
   semanal: [[0.01,0],[194.47,3.71],[1650.68,96.95],[2900.88,232.96],[3372.12,308.35],[4037.33,427.56],[8142.76,1304.45],[12834.09,2407.86],[24502.46,5908.35],[32669.92,8521.94],[98009.67,30737.49]],
@@ -16,32 +34,64 @@ const tarifas = {
 
 export type PeriodicidadNomina = keyof typeof tarifas;
 
-function fechaValida(iso: string, anioExacto?: number): boolean {
+function fechaValida(iso: string): boolean {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
   if (!m) return false;
   const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
-  if (anioExacto !== undefined && y !== anioExacto) return false;
   const fecha = new Date(Date.UTC(y, mo - 1, d));
   return fecha.getUTCFullYear() === y && fecha.getUTCMonth() === mo - 1 && fecha.getUTCDate() === d;
 }
 
-export function simularNomina2026(input: {
-  salario: number; fecha: string; ingreso: string; periodicidad: PeriodicidadNomina;
-  zona: 2 | 3; oficio: number; aguinaldo: number; primaVacacional: number; riesgo: number;
-}) {
+export interface EntradaSimuladorNomina {
+  salario: number;
+  fecha: string;
+  ingreso: string;
+  periodicidad: PeriodicidadNomina;
+  zona: 2 | 3;
+  oficio: number;
+  aguinaldo: number;
+  primaVacacional: number;
+  riesgo: number;
+}
+
+export function simularNomina(input: EntradaSimuladorNomina) {
   const { salario, fecha, ingreso, periodicidad, zona, oficio, aguinaldo, primaVacacional, riesgo } = input;
-  if (!Object.hasOwn(tarifas, periodicidad)) throw new Error('Selecciona una periodicidad válida: diario, semanal, decenal, catorcenal, quincenal o mensual.');
+  if (!Object.hasOwn(tarifas, periodicidad)) {
+    throw new Error('Selecciona una periodicidad válida: diario, semanal, decenal, catorcenal, quincenal o mensual.');
+  }
   if (![salario, aguinaldo, primaVacacional, riesgo].every(Number.isFinite) ||
       salario < 0.01 || aguinaldo < 15 || primaVacacional < 25 || riesgo < 0.5 || riesgo > 15) {
     throw new Error('Revisa el salario, el aguinaldo, la prima vacacional y la prima de riesgo.');
   }
-  if (!fechaValida(fecha, 2026) || !fechaValida(ingreso) || ingreso > fecha) {
-    throw new Error('Selecciona una fecha de pago válida de 2026 y una fecha de ingreso real anterior o igual.');
+  if (!fechaValida(fecha) || !fechaValida(ingreso) || ingreso > fecha) {
+    throw new Error('Selecciona una fecha de pago válida y una fecha de ingreso real anterior o igual.');
   }
-  const minimo = (salariosMinimos2026.find(([id]) => oficio === id) ?? salariosMinimos2026[0])[zona];
+  const ejercicio = extraerEjercicioDeFecha(fecha);
+  if (ejercicio === null || !esEjercicioSoportado(ejercicio)) {
+    throw new Error('Solo hay parámetros cargados para fechas de pago de 2026 o 2027.');
+  }
+
+  const params = obtenerParametrosEjercicio(ejercicio);
+  const advertencias: string[] = [];
+
+  let minimo: number;
+  if (ejercicio === 2026) {
+    minimo = (salariosMinimos2026.find(([id]) => oficio === id) ?? salariosMinimos2026[0])[zona];
+  } else {
+    minimo = zona === 3 ? params.salariosMinimos.zlfn : params.salariosMinimos.general;
+    if (oficio !== 0) {
+      advertencias.push(
+        'La tabla de salarios mínimos profesionales 2027 aún no está cargada; se validó contra el salario mínimo general/ZLFN oficial 2027.',
+      );
+    }
+  }
+
   if (salario < minimo) {
-    throw new Error('El salario diario no puede ser menor al mínimo de la zona y ocupación seleccionadas (' + minimo.toFixed(2) + ').');
+    throw new Error(
+      `El salario diario no puede ser menor al mínimo ${ejercicio} de la zona y ocupación seleccionadas (${minimo.toFixed(2)}).`,
+    );
   }
+
   const diasPago =
     periodicidad === 'diario'
       ? 1
@@ -54,9 +104,16 @@ export function simularNomina2026(input: {
             : periodicidad === 'quincenal'
               ? 15
               : 30;
-  const enero = fecha.slice(5, 7) === '01';
-  const uma = enero ? 113.14 : 117.31;
-  const umaMensual = enero ? 3439.46 : 3566.22;
+
+  const umaInfo = resolverUmaParaFecha(fecha);
+  const uma = umaInfo.diaria;
+  if (umaInfo.provisional) {
+    advertencias.push(umaInfo.nota);
+  }
+  if (params.tarifaIsrAnexo8.nota) {
+    advertencias.push(params.tarifaIsrAnexo8.nota);
+  }
+
   const antiguedad = Number(fecha.slice(0, 4)) - Number(ingreso.slice(0, 4))
     - Number(fecha.slice(5) < ingreso.slice(5));
   const vacaciones = diasVacacionesLFT(Math.max(1, antiguedad));
@@ -70,23 +127,74 @@ export function simularNomina2026(input: {
   const tasa = tasas[indice];
   const marginal = redondear2((bruto - limite) * tasa / 100);
   const isrTarifa = redondear2(fija + marginal);
+
   const mensualEstimado = salario * (periodicidad === 'mensual' ? 30 : 30.4);
-  const subsidioTeorico = mensualEstimado <= 11492.66
-    ? redondear2(umaMensual * (enero ? 0.1559 : 0.1502) * (periodicidad === 'mensual' ? 1 : diasPago / 30.4))
-    : 0;
+  const subsidioInfo = resolverSubsidioParaFecha(ejercicio, fecha);
+  let subsidioTeorico = 0;
+  if (subsidioInfo.configurado && subsidioInfo.umaMensual !== null && subsidioInfo.porcentaje !== null) {
+    subsidioTeorico = mensualEstimado <= subsidioInfo.limiteMensualReferencia
+      ? redondear2(
+          subsidioInfo.umaMensual *
+            subsidioInfo.porcentaje *
+            (periodicidad === 'mensual' ? 1 : diasPago / 30.4),
+        )
+      : 0;
+  } else if (mensualEstimado <= subsidioInfo.limiteMensualReferencia) {
+    advertencias.push(
+      `${subsidioInfo.fuente} No se descontó subsidio automáticamente en este estimado.`,
+    );
+  }
+
   const cuotaDiariaEsSM = redondear2(salario) === redondear2(minimo);
   const subsidioAplicado = cuotaDiariaEsSM ? 0 : Math.min(isrTarifa, subsidioTeorico);
   const isr = cuotaDiariaEsSM ? 0 : redondear2(isrTarifa - subsidioAplicado);
-  const cuotas = calcularCuotasMensuales({ sbc, diasCotizados: diasPago, uma, sm: minimo,
-    primaRT: riesgo, cuotaDiariaEsSM });
+  const cuotas = calcularCuotasMensuales({
+    sbc,
+    diasCotizados: diasPago,
+    uma,
+    sm: minimo,
+    primaRT: riesgo,
+    cuotaDiariaEsSM,
+  });
   const retiro = redondear2(sbc * diasPago * TASA_RETIRO_PAT_PCT / 100);
   const cesantiaObrera = redondear2(sbc * diasPago * TASA_CEAV_OBR_PCT / 100);
-  const cesantiaPatronal = redondear2(sbc * diasPago * tasaCEAV(sbc, uma, minimo, { 2026: CEAV_2026 }, 2026) / 100
-    + (cuotaDiariaEsSM ? cesantiaObrera : 0));
+  const tasaCeavAplicada = tasaCEAV(sbc, uma, minimo, CEAV_POR_ANIO, ejercicio);
+  const cesantiaPatronal = redondear2(
+    sbc * diasPago * tasaCeavAplicada / 100 + (cuotaDiariaEsSM ? cesantiaObrera : 0),
+  );
   const infonavit = redondear2(sbc * diasPago * TASA_APORTACION_INFONAVIT_PCT / 100);
   const obrero = redondear2(cuotas.totalObrero + (cuotaDiariaEsSM ? 0 : cesantiaObrera));
   const patronal = redondear2(cuotas.totalPatron + retiro + cesantiaPatronal + infonavit);
-  return { minimo, vacaciones, factor, integrado, sbc, bruto, limite, fija, tasa, marginal, isrTarifa,
-    subsidioAplicado, isr, cuotas, retiro, cesantiaPatronal, infonavit, obrero, patronal,
-    neto: redondear2(bruto - isr - obrero), costo: redondear2(bruto + patronal) };
+  return {
+    ejercicio,
+    uma,
+    tasaCeavPatronal: tasaCeavAplicada,
+    advertencias,
+    minimo,
+    vacaciones,
+    factor,
+    integrado,
+    sbc,
+    bruto,
+    limite,
+    fija,
+    tasa,
+    marginal,
+    isrTarifa,
+    subsidioAplicado,
+    isr,
+    cuotas,
+    retiro,
+    cesantiaPatronal,
+    infonavit,
+    obrero,
+    patronal,
+    neto: redondear2(bruto - isr - obrero),
+    costo: redondear2(bruto + patronal),
+  };
+}
+
+/** Alias retrocompatible para llamadas existentes a simularNomina2026. */
+export function simularNomina2026(input: EntradaSimuladorNomina) {
+  return simularNomina(input);
 }

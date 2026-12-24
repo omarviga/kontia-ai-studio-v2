@@ -66,6 +66,9 @@ function isH3SwallowedErrorBody(body: string): boolean {
 // despliegue escala a varias instancias o entornos efímeros (serverless), migrar
 // `src/kontia/server/rateLimit.ts` a un almacén compartido (p. ej. Redis).
 const LIMITE_API_SAT = { maximo: 60, ventanaMs: 60_000 };
+const LIMITE_API_IA = { maximo: 20, ventanaMs: 60_000 };
+const LIMITE_API_MONITOREO = { maximo: 120, ventanaMs: 60_000 };
+const LIMITE_API_DOCUMENTOS = { maximo: 30, ventanaMs: 60_000 };
 
 function ipCliente(request: Request): string {
   const reenviada = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
@@ -73,9 +76,9 @@ function ipCliente(request: Request): string {
   return request.headers.get("x-real-ip")?.trim() || "desconocida";
 }
 
-function respuestaConfiguracionAusente(): Response {
+function respuestaConfiguracionAusente(prefijo: string): Response {
   console.error(
-    "[server] Petición a /api/sat rechazada: falta SUPABASE_URL o SUPABASE_PUBLISHABLE_KEY " +
+    `[server] Petición a ${prefijo} rechazada: falta SUPABASE_URL o SUPABASE_PUBLISHABLE_KEY ` +
       "(fail-closed: sin configuración de autenticación no se sirve el endpoint).",
   );
   return new Response(
@@ -92,6 +95,41 @@ function respuestaConfiguracionAusente(): Response {
   );
 }
 
+function respuestaNoImplementado(code: string, error: string): Response {
+  return new Response(JSON.stringify({ code, error }), {
+    status: 501,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store",
+    },
+  });
+}
+
+function politicaApiProtegida(pathname: string): {
+  grupo: string;
+  limite: { maximo: number; ventanaMs: number };
+} | null {
+  if (pathname.startsWith("/api/sat/")) {
+    return { grupo: "api-sat", limite: LIMITE_API_SAT };
+  }
+  if (pathname.startsWith("/api/csf/")) {
+    return { grupo: "api-csf", limite: LIMITE_API_IA };
+  }
+  if (pathname === "/api/agent") {
+    return { grupo: "api-agent", limite: LIMITE_API_IA };
+  }
+  if (pathname.startsWith("/api/contabilidad/")) {
+    return { grupo: "api-contabilidad", limite: LIMITE_API_SAT };
+  }
+  if (pathname.startsWith("/api/monitoring/")) {
+    return { grupo: "api-monitoring", limite: LIMITE_API_MONITOREO };
+  }
+  if (pathname.startsWith("/api/documentos/")) {
+    return { grupo: "api-documentos", limite: LIMITE_API_DOCUMENTOS };
+  }
+  return null;
+}
+
 // Hosting compresses every response at the edge. Never compress a body (gzip, brotli,
 // CompressionStream) or set content-encoding here or in a server route: the body gets encoded
 // twice and renders garbled.
@@ -99,14 +137,15 @@ export default {
   async fetch(request: Request, env: unknown, ctx: unknown) {
     try {
       const url = new URL(request.url);
-      if (url.pathname.startsWith("/api/sat/")) {
+      const politica = politicaApiProtegida(url.pathname);
+      if (politica) {
         if (!entornoSupabaseConfigurado(process.env)) {
-          return respuestaConfiguracionAusente();
+          return respuestaConfiguracionAusente(url.pathname);
         }
         const limite = limitarPeticiones({
-          clave: `api-sat:${ipCliente(request)}`,
-          limite: LIMITE_API_SAT.maximo,
-          ventanaMs: LIMITE_API_SAT.ventanaMs,
+          clave: `${politica.grupo}:${ipCliente(request)}`,
+          limite: politica.limite.maximo,
+          ventanaMs: politica.limite.ventanaMs,
         });
         if (!limite.permitido) return respuestaLimiteExcedido(limite);
       }
@@ -115,9 +154,42 @@ export default {
           await import("./kontia/server/satContribuyenteApi");
         return await manejarPeticionVerificacionSat(request);
       }
+      if (
+        url.pathname === "/api/sat/certificados/importar" ||
+        url.pathname === "/api/sat/validar-sellos"
+      ) {
+        const { manejarPeticionValidacionSat } = await import("./kontia/server/satValidationApi");
+        return await manejarPeticionValidacionSat(request);
+      }
+      if (url.pathname.startsWith("/api/sat/ciec/")) {
+        return respuestaNoImplementado(
+          "ciec_local_only",
+          "El acceso CIEC con captcha requiere un servidor local con TLS heredado. " +
+            "Para descargar CFDI en este entorno, configura la e.firma del contribuyente.",
+        );
+      }
       if (url.pathname === "/api/csf/analyze") {
         const { manejarPeticionAnalisisCsf } = await import("./kontia/server/csfAnalyzeApi");
         return await manejarPeticionAnalisisCsf(request);
+      }
+      if (url.pathname.startsWith("/api/contabilidad/")) {
+        const { manejarPeticionContabilidad } = await import("./kontia/server/accountingApiFetch");
+        return await manejarPeticionContabilidad(request);
+      }
+      if (url.pathname.startsWith("/api/monitoring/")) {
+        const { manejarPeticionMonitoreo } = await import("./kontia/server/monitoringApi");
+        return await manejarPeticionMonitoreo(request);
+      }
+      if (url.pathname === "/api/agent") {
+        const { manejarPeticionAgente } = await import("./kontia/server/agentApi");
+        return await manejarPeticionAgente(request);
+      }
+      if (url.pathname === "/api/documentos/convert") {
+        return respuestaNoImplementado(
+          "anydoc_unavailable",
+          "La conversión nativa AnyDoc no está disponible en este entorno de servidor. " +
+            "Exporta el estado de cuenta en CSV/TXT o usa un PDF con capa de texto u OCR.",
+        );
       }
       if (url.pathname.startsWith("/api/sat/69b-scheduler/")) {
         const { manejarPeticionProgramador69b } = await import("./kontia/server/sat69bScheduler");

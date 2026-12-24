@@ -190,7 +190,7 @@ export function FileImporterModal({
             const extraido = await extraerMovimientosPdf(file, {
               extraerTexto: extraerTextoPdf,
               ejecutarOcr: procesarPdfOcr,
-              convertirAnyDoc: convertirConAnyDoc,
+              convertirAnyDoc: import.meta.env.DEV ? convertirConAnyDoc : undefined,
               parsear: parsearTextoOcr,
               onMensaje: setMessage,
               onProgreso: setProgress,
@@ -342,7 +342,7 @@ export function FileImporterModal({
               };
               mensajeFinal += ` Sellos: ${v.revisados} revisados, ${v.validos} válidos, ${v.no_verificables} no verificables, ${v.invalidos} inválidos.`;
             } else {
-              mensajeFinal += ' Validación de sellos: API local no disponible.';
+              mensajeFinal += ' Validación de sellos: servicio no disponible en este entorno.';
             }
           }
         } catch {

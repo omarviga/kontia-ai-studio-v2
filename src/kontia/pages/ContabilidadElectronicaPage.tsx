@@ -64,7 +64,14 @@ export default function ContabilidadElectronicaPage(){
    <div className="flex flex-wrap gap-4">{(['CT','BN','BC','PL','XC','XF'] as TipoArchivoSat[]).map(t=><label key={t}><input type="checkbox" checked={tipos.includes(t)} onChange={e=>{setTipos(v=>e.target.checked?[...v,t]:v.filter(x=>x!==t));setPaquete(null);}}/> {t}</label>)}</div>
    {tipos.includes('BC')&&<label>Fecha de modificación <input type="date" className={input} value={modificacion} onChange={e=>{setModificacion(e.target.value);setPaquete(null);}}/></label>}
    {tipos.some(t=>['PL','XC','XF'].includes(t))&&<div className="flex flex-wrap gap-3"><label>Solicitud <select className={input} value={solicitud} onChange={e=>{setSolicitud(e.target.value);setPaquete(null);}}>{['AF','FC','DE','CO'].map(t=><option key={t}>{t}</option>)}</select></label><label>{['AF','FC'].includes(solicitud)?'Número de orden':'Número de trámite'}<input className={input} value={['AF','FC'].includes(solicitud)?orden:tramite} onChange={e=>{['AF','FC'].includes(solicitud)?setOrden(e.target.value):setTramite(e.target.value);setPaquete(null);}}/></label></div>}
-   {autorizado?<button className={input} disabled={ocupado||!entidad||!tipos.length||!periodo} onClick={()=>void generar()}>{ocupado?'Procesando…':'Generar y validar XSD'}</button>:<p>Su rol puede consultar; la generación requiere contador o administrador.</p>}
+    <p className="text-xs text-on-surface-variant">
+      Nota: la validación XSD oficial en servidor requiere Python y esquemas XSD externos. Para generar los XML de Anexo 24 directamente en tu navegador, usa{' '}
+      <Link className="font-semibold text-primary underline" to="/contabilidad/paquete-mensual">
+        Paquete mensual
+      </Link>
+      .
+    </p>
+    {autorizado?<button className={input} disabled={ocupado||!entidad||!tipos.length||!periodo} onClick={()=>void generar()}>{ocupado?'Procesando…':'Generar y validar XSD'}</button>:<p>Su rol puede consultar; la generación requiere contador o administrador.</p>}
    {paquete&&<div className="space-y-2"><p role="status">Validado técnicamente y persistido. Snapshot {paquete.snapshotId}</p><ul className="text-amber-900">{((paquete.manifest.files??[]) as Array<{nombre:string;advertencias?:string[]}>).flatMap(f=>(f.advertencias??[]).map((a,i)=><li key={f.nombre+i}>{f.nombre}: {a}</li>))}</ul>{paquete.archivos.map(a=><div key={a.nombre} className="flex flex-wrap gap-3"><button className={input} onClick={()=>descargar(a.nombre,Uint8Array.from(atob(a.base64),c=>c.charCodeAt(0)),'application/zip')}>Descargar {a.nombre}</button><button className={input} onClick={()=>setPreview(a.xml)}>Ver XML</button></div>)}<button className={input} onClick={()=>descargar(`evidencia-${paquete.id}.json`,JSON.stringify(paquete.manifest,null,2),'application/json')}>Descargar evidencia separada</button></div>}
    {preview&&<details open><summary>Vista XML</summary><pre className="max-h-80 overflow-auto whitespace-pre-wrap text-xs">{preview}</pre></details>}
   </section>

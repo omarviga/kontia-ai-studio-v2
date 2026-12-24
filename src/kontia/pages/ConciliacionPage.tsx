@@ -771,6 +771,7 @@ export function ConciliacionPage() {
         isOpen={s.isAuditModalOpen}
         onClose={() => s.setIsAuditModalOpen(false)}
         auditChain={s.auditEvents}
+        organizationId={s.legalEntity?.organization_id ?? null}
       />
         </>
       )}

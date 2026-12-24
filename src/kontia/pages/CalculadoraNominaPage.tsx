@@ -1,6 +1,11 @@
 import { useState } from 'react';
 import { salariosMinimos2026 } from '../data/salariosMinimos2026';
-import { simularNomina2026, type PeriodicidadNomina } from '../services/simuladorNomina';
+import {
+  esEjercicioSoportado,
+  extraerEjercicioDeFecha,
+  obtenerParametrosEjercicio,
+} from '../data/parametrosFiscales';
+import { simularNomina, type PeriodicidadNomina } from '../services/simuladorNomina';
 import { Page, PageHeader } from '../components/ui/page';
 import { NominaTabs } from '../components/nomina/NominaTabs';
 import { Panel, PanelBody, PanelHeader } from '../components/ui/panel';
@@ -13,18 +18,26 @@ export function CalculadoraNominaPage() {
   const [zona, setZona] = useState<2 | 3>(2);
   const [oficio, setOficio] = useState(0);
   const [busqueda, setBusqueda] = useState('');
-  const [resultado, setResultado] = useState<ReturnType<typeof simularNomina2026>>();
+  const [resultado, setResultado] = useState<ReturnType<typeof simularNomina>>();
   const [error, setError] = useState('');
   const [salario, setSalario] = useState('');
   const [fechaPago, setFechaPago] = useState('2026-01-01');
   const [fechaIngreso, setFechaIngreso] = useState('');
-  const minimo = (salariosMinimos2026.find(([id]) => id === oficio) ?? salariosMinimos2026[0])[zona];
+  const ejercicioActivo = (() => {
+    const anio = extraerEjercicioDeFecha(fechaPago);
+    return anio !== null && esEjercicioSoportado(anio) ? anio : 2026;
+  })();
+  const minimo = ejercicioActivo === 2026
+    ? (salariosMinimos2026.find(([id]) => id === oficio) ?? salariosMinimos2026[0])[zona]
+    : zona === 3
+      ? obtenerParametrosEjercicio(2027).salariosMinimos.zlfn
+      : obtenerParametrosEjercicio(2027).salariosMinimos.general;
   const normalizar = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   const filas = salariosMinimos2026.filter(([, nombre]) => normalizar(nombre).includes(normalizar(busqueda.trim())));
 
   return (
     <Page>
-      <PageHeader title="Calculadora de nómina" description="Simulación de sueldo fijo de bruto a neto con parámetros de 2026." />
+      <PageHeader title="Calculadora de nómina" description="Simulación de sueldo fijo de bruto a neto con parámetros por ejercicio (2026–2027)." />
       <NominaTabs />
       <div className="grid gap-5 xl:grid-cols-2">
         <Panel>
@@ -35,7 +48,7 @@ export function CalculadoraNominaPage() {
                 event.preventDefault();
                 const datos = new FormData(event.currentTarget);
                 try {
-                  setResultado(simularNomina2026({
+                  setResultado(simularNomina({
                     salario: Number(salario), fecha: String(datos.get('fecha')), ingreso: String(datos.get('ingreso')),
                     periodicidad: datos.get('periodicidad') as PeriodicidadNomina, zona, oficio,
                     aguinaldo: Number(datos.get('aguinaldo')), primaVacacional: Number(datos.get('prima')),
@@ -51,7 +64,7 @@ export function CalculadoraNominaPage() {
               <label>Periodicidad<select className={campo} name="periodicidad" defaultValue="quincenal">
                 <option value="semanal">Semanal</option><option value="quincenal">Quincenal</option><option value="mensual">Mensual</option>
               </select></label>
-              <label>Fecha de pago<input className={campo} name="fecha" type="date" min="2026-01-01" max="2026-12-31" required value={fechaPago} onChange={(e) => setFechaPago(e.target.value)} /></label>
+              <label>Fecha de pago<input className={campo} name="fecha" type="date" min="2026-01-01" max="2027-12-31" required value={fechaPago} onChange={(e) => setFechaPago(e.target.value)} /></label>
               <label>Fecha de ingreso<input className={campo} name="ingreso" type="date" required value={fechaIngreso} onChange={(e) => setFechaIngreso(e.target.value)} /></label>
               <label className="sm:col-span-2">Zona geográfica<select className={campo} value={zona} onChange={(e) => setZona(Number(e.target.value) === 3 ? 3 : 2)}>
                 {ocupaciones.map((nombre, index) => <option key={nombre} value={index + 2}>{nombre}</option>)}
@@ -60,7 +73,7 @@ export function CalculadoraNominaPage() {
                 {salariosMinimos2026.map(([id, nombre]) => <option key={id} value={id}>{nombre}</option>)}
               </select></label>
               <div className="space-y-2 sm:col-span-2">
-                <p>Mínimo diario aplicable <strong>{moneda.format(minimo)}</strong></p>
+                <p>Mínimo diario aplicable ({ejercicioActivo}) <strong>{moneda.format(minimo)}</strong></p>
                 <button type="button" className="font-semibold text-secondary underline" onClick={() => {
                   setSalario(String(minimo)); setResultado(undefined); setError('');
                 }}>Usar salario mínimo</button>
@@ -98,10 +111,19 @@ export function CalculadoraNominaPage() {
                     ['ISR retenido', moneda.format(resultado.isr)],
                     ['Cuotas del trabajador', moneda.format(resultado.obrero)],
                     ['IMSS patronal', moneda.format(resultado.cuotas.totalPatron)],
+                    ['UMA diaria aplicada', moneda.format(resultado.uma)],
+                    ['Tasa CEAV patronal', resultado.tasaCeavPatronal.toFixed(3) + '%'],
                     ['Retiro y cesantía patronal', moneda.format(resultado.retiro + resultado.cesantiaPatronal)],
                     ['Aportación patronal INFONAVIT', moneda.format(resultado.infonavit)],
                   ]).map(([nombre, importe]) => <div className="flex justify-between gap-4 py-2" key={nombre}><dt>{nombre}</dt><dd className="text-right font-medium tabular-nums">{importe}</dd></div>)}
                 </dl>
+                {resultado.advertencias.length > 0 && (
+                  <div role="note" className="space-y-1 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
+                    {resultado.advertencias.map((nota) => (
+                      <p key={nota}>{nota}</p>
+                    ))}
+                  </div>
+                )}
               </div>
             ) : <p>Completa los datos y pulsa Calcular nómina.</p>}
             <p className="mt-4 text-sm text-on-surface-variant">Supone un periodo completo de 7, 15 o 30 días, con sueldo fijo. El subsidio usa el ingreso mensual estimado. El costo incluye sueldo y cuotas estimadas.</p>

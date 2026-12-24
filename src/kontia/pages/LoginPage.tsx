@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   ArrowRight,
   CheckCircle2,
@@ -288,6 +288,15 @@ export function LoginPage() {
           <p className="mt-6 text-center font-body-sm text-on-surface-variant">
             ¿No tienes cuenta? Contacta a tu administrador.
           </p>
+          <div className="mt-3 flex items-center justify-center gap-3 text-xs text-on-surface-variant">
+            <Link to="/terminos" className="hover:text-on-surface hover:underline">
+              Términos y condiciones
+            </Link>
+            <span aria-hidden="true">·</span>
+            <Link to="/privacidad" className="hover:text-on-surface hover:underline">
+              Aviso de privacidad
+            </Link>
+          </div>
         </div>
       </main>
     </div>

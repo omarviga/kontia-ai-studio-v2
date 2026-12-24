@@ -128,6 +128,7 @@ export function CuentasPage() {
         isOpen={s.isAuditModalOpen}
         onClose={() => s.setIsAuditModalOpen(false)}
         auditChain={s.auditEvents}
+        organizationId={activeOrganization?.id ?? s.legalEntity?.organization_id ?? null}
       />
       <ShellToast toast={s.toast} />
     </Page>

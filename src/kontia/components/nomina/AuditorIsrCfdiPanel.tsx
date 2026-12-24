@@ -77,7 +77,12 @@ export function AuditorIsrCfdiPanel() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 id="auditor-isr" className="text-lg font-semibold text-on-surface">Auditoría de tus CFDI de nómina</h2>
-          <p className="text-sm text-on-surface-variant">Anexo 8 RMF 2026 · {filas.length} recibos · diferencia neta {mxn(neto)}</p>
+          <p className="text-sm text-on-surface-variant">Anexo 8 RMF (2026–2027) · {filas.length} recibos · diferencia neta {mxn(neto)}</p>
+          {filas.some((f) => f.ejercicio === 2027) && (
+            <p className="mt-1 text-xs text-warning">
+              Incluye recibos de 2027: tarifa Art. 96 sin cambio previsto (Art. 152 LISR); Anexo 8 y decreto de subsidio 2027 pendientes de publicación oficial en DOF.
+            </p>
+          )}
         </div>
         <Button variant="secondary" onClick={() => void cargar()}>Actualizar</Button>
       </div>

@@ -115,6 +115,15 @@ export type TablaCEAV = Record<number, [number, number, number, number, number, 
 /** CEAV patrón 2026 (verificado). Los demás años van en `imss_parametros`. */
 export const CEAV_2026: TablaCEAV[2026] = [3.15, 3.676, 4.851, 5.556, 6.026, 6.361, 6.613, 7.513];
 
+/** CEAV patrón 2027 (reforma LSS DOF 16-dic-2020, quinto escalón). */
+export const CEAV_2027: TablaCEAV[2027] = [3.15, 3.807, 5.276, 6.157, 6.745, 7.164, 7.479, 8.603];
+
+/** Mapa de tasas CEAV patrón verificadas por ejercicio. */
+export const CEAV_POR_ANIO: TablaCEAV = {
+  2026: CEAV_2026,
+  2027: CEAV_2027,
+};
+
 /**
  * Tasa CEAV patrón (porcentaje) para un SBC.
  *

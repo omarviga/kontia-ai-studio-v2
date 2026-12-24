@@ -5,6 +5,11 @@
  * vigentes del Anexo 8 de la RMF para periodicidad diaria, semanal, decenal, catorcenal, quincenal y mensual.
  */
 
+import {
+  esEjercicioSoportado,
+  extraerEjercicioDeFecha,
+  resolverSubsidioParaFecha,
+} from '../data/parametrosFiscales';
 import { PeriodicidadNomina } from './simuladorNomina';
 
 const TASAS_ISR = [1.92, 6.4, 10.88, 16, 17.92, 21.36, 23.52, 30, 32, 34, 35];
@@ -415,36 +420,56 @@ export function calcularSubsidioEmpleo2026(
   const base = redondear2(Math.max(0, baseGravada));
   const isrBruto = redondear2(Math.max(0, isrAntesSubsidio));
   const diasPeriodo = DIAS_POR_PERIODICIDAD[periodicidad] ?? 15;
-  const mesMatch = /^\d{4}-(\d{2})/.exec((fechaPago ?? '').trim());
-  const esEnero = mesMatch?.[1] === '01';
-  const param = esEnero ? SUBSIDIO_EMPLEO_2026.enero : SUBSIDIO_EMPLEO_2026.general;
-  const subsidioMensual = redondear2(param.umaMensual * param.porcentaje);
+  const anioDetectado = extraerEjercicioDeFecha(fechaPago);
+  const ejercicio = anioDetectado !== null && esEjercicioSoportado(anioDetectado) ? anioDetectado : 2026;
+  const subsidioInfo = resolverSubsidioParaFecha(ejercicio, fechaPago);
   const ingresoMensualEquivalente =
     periodicidad === 'mensual' ? base : redondear2((base / diasPeriodo) * 30.4);
+
+  if (!subsidioInfo.configurado || subsidioInfo.umaMensual === null || subsidioInfo.porcentaje === null) {
+    return {
+      aplica: false,
+      esEnero: subsidioInfo.esEnero,
+      umaMensual: 0,
+      porcentajeUma: 0,
+      diasPeriodo,
+      ingresoMensualEquivalente,
+      limiteMensual: subsidioInfo.limiteMensualReferencia,
+      subsidioMensual: 0,
+      subsidioTeoricoPeriodo: 0,
+      subsidioAplicable: 0,
+      isrAntesSubsidio: isrBruto,
+      isrNetoAPagar: isrBruto,
+      fundamento: subsidioInfo.fuente,
+    };
+  }
+
+  const esEnero = subsidioInfo.esEnero;
+  const subsidioMensual = redondear2(subsidioInfo.umaMensual * subsidioInfo.porcentaje);
   const aplica =
-    base > 0 && ingresoMensualEquivalente <= SUBSIDIO_EMPLEO_2026.limiteMensualIngresos;
+    base > 0 && ingresoMensualEquivalente <= subsidioInfo.limiteMensualReferencia;
   const factorPeriodo = periodicidad === 'mensual' ? 1 : diasPeriodo / 30.4;
   const subsidioTeoricoPeriodo = aplica
-    ? redondear2(param.umaMensual * param.porcentaje * factorPeriodo)
+    ? redondear2(subsidioInfo.umaMensual * subsidioInfo.porcentaje * factorPeriodo)
     : 0;
   const subsidioAplicable = aplica ? redondear2(Math.min(isrBruto, subsidioTeoricoPeriodo)) : 0;
   const isrNetoAPagar = redondear2(Math.max(0, isrBruto - subsidioAplicable));
-  const pctLabel = `${(param.porcentaje * 100).toFixed(2)}%`;
+  const pctLabel = `${(subsidioInfo.porcentaje * 100).toFixed(2)}%`;
 
   return {
     aplica,
     esEnero,
-    umaMensual: param.umaMensual,
-    porcentajeUma: param.porcentaje,
+    umaMensual: subsidioInfo.umaMensual,
+    porcentajeUma: subsidioInfo.porcentaje,
     diasPeriodo,
     ingresoMensualEquivalente,
-    limiteMensual: SUBSIDIO_EMPLEO_2026.limiteMensualIngresos,
+    limiteMensual: subsidioInfo.limiteMensualReferencia,
     subsidioMensual,
     subsidioTeoricoPeriodo,
     subsidioAplicable,
     isrAntesSubsidio: isrBruto,
     isrNetoAPagar,
-    fundamento: `Decreto Subsidio Empleo 2026 (${esEnero ? 'Ene transitorio' : 'Feb–Dic general'}) · ${pctLabel} × UMA ${fmtMxn(param.umaMensual)} = ${fmtMxn(subsidioMensual)}/mes · Tope ${fmtMxn(SUBSIDIO_EMPLEO_2026.limiteMensualIngresos)}`,
+    fundamento: `Decreto Subsidio Empleo ${ejercicio} (${esEnero ? 'Ene transitorio' : 'Feb–Dic general'}) · ${pctLabel} × UMA ${fmtMxn(subsidioInfo.umaMensual)} = ${fmtMxn(subsidioMensual)}/mes · Tope ${fmtMxn(subsidioInfo.limiteMensualReferencia)}`,
   };
 }
 
