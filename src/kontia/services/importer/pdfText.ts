@@ -64,10 +64,72 @@ export interface DependenciasExtraccionPdf {
   forzarOcr?: boolean | undefined;
 }
 
+const MONTO_DECIMAL_RE = /^-?\$?\s?\d{1,3}(?:,\d{3})*\.\d{2}$|^-?\$?\s?\d+\.\d{2}$/;
+const COL_CARGO_RE = /^(?:CARGOS?|RETIROS?|DEBE|EGRESOS?)$/i;
+const COL_ABONO_RE = /^(?:ABONOS?|DEP[ÓO]SITOS?|HABER|INGRESOS?)$/i;
+const COL_SALDO_RE = /^(?:SALDO|OPERACI[ÓO]N|LIQUIDACI[ÓO]N|BALANCE)$/i;
+const FIN_TABLA_MOVIMIENTOS_RE =
+  /^(?:TOTAL(?:ES)?\s+(?:DE\s+)?MOVIMIENTOS|TOTAL\s+IMPORTE|CUADRO\s+RESUMEN|GLOSARIO\s+DE\s+ABREVIATURAS|BBVA\s+MEXICO,?\s+S\.?\s*A\.?|ESTIMADO\s+CLIENTE|LA\s+GAT\s+REAL|CUIDA\s+EL\s+MEDIO\s+AMBIENTE)\b/i;
+
+interface ColumnaTabla {
+  role: 'CARGO' | 'ABONO' | 'SALDO';
+  center: number;
+  minX: number;
+  maxX: number;
+}
+
+function detectarColumnasEnFila(tokens: Array<{ str: string; x: number; width: number }>): ColumnaTabla[] | null {
+  const crudas: Array<{ role: 'CARGO' | 'ABONO' | 'SALDO'; center: number }> = [];
+  let maxXCargoAbono = -Infinity;
+
+  for (const tok of tokens) {
+    const s = tok.str.trim();
+    const center = tok.x + (tok.width > 0 ? tok.width / 2 : s.length * 3);
+    if (COL_CARGO_RE.test(s)) {
+      crudas.push({ role: 'CARGO', center });
+      maxXCargoAbono = Math.max(maxXCargoAbono, center);
+    } else if (COL_ABONO_RE.test(s)) {
+      crudas.push({ role: 'ABONO', center });
+      maxXCargoAbono = Math.max(maxXCargoAbono, center);
+    }
+  }
+
+  const tieneCargo = crudas.some((c) => c.role === 'CARGO');
+  const tieneAbono = crudas.some((c) => c.role === 'ABONO');
+  if (!tieneCargo || !tieneAbono) return null;
+
+  for (const tok of tokens) {
+    const s = tok.str.trim();
+    const center = tok.x + (tok.width > 0 ? tok.width / 2 : s.length * 3);
+    if (COL_SALDO_RE.test(s) && center > maxXCargoAbono) {
+      crudas.push({ role: 'SALDO', center });
+    }
+  }
+
+  crudas.sort((a, b) => a.center - b.center);
+  if (crudas.length < 2) return null;
+
+  return crudas.map((col, idx) => {
+    const prev = idx > 0 ? crudas[idx - 1] : null;
+    const next = idx < crudas.length - 1 ? crudas[idx + 1] : null;
+    const gapIzq = prev ? (col.center - prev.center) / 2 : Math.max(42, next ? (next.center - col.center) * 0.75 : 45);
+    const minX = prev ? (prev.center + col.center) / 2 : col.center - gapIzq;
+    const maxX = next ? (col.center + next.center) / 2 : Infinity;
+    return {
+      role: col.role,
+      center: col.center,
+      minX,
+      maxX,
+    };
+  });
+}
+
 /**
  * Reconstruye líneas visuales a partir de los items de texto de una página PDF.
  * Agrupa por coordenada `y` (con tolerancia para ligeras variaciones de baseline)
- * y ordena cada renglón de izquierda a derecha por `x`.
+ * y ordena cada renglón de izquierda a derecha por `x`. Si la página contiene
+ * encabezados de tabla (`CARGOS` / `ABONOS` / `OPERACIÓN` / `LIQUIDACIÓN`),
+ * etiqueta los importes según la columna exacta donde caen.
  */
 export function agruparTextItemsEnLineas(
   items: PdfTextItemLike[],
@@ -109,18 +171,41 @@ export function agruparTextItemsEnLineas(
     }
   }
 
+  let columnasActivas: ColumnaTabla[] | null = null;
+
   return grupos
     .map((grupo) => {
       grupo.tokens.sort((a, b) => a.x - b.x);
+
+      const textoPlano = grupo.tokens.map((t) => t.str).join(' ').replace(/\s+/g, ' ').trim();
+      const encabezado = detectarColumnasEnFila(grupo.tokens);
+      if (encabezado) {
+        columnasActivas = encabezado;
+        return textoPlano;
+      }
+
+      if (columnasActivas && FIN_TABLA_MOVIMIENTOS_RE.test(textoPlano)) {
+        columnasActivas = null;
+      }
+
       let linea = '';
       let prevFin = -Infinity;
       for (const tok of grupo.tokens) {
+        let textoToken = tok.str;
+        if (columnasActivas && MONTO_DECIMAL_RE.test(tok.str)) {
+          const tokCenter = tok.x + (tok.width > 0 ? tok.width / 2 : 0);
+          const col = columnasActivas.find((c) => tokCenter >= c.minX && tokCenter < c.maxX);
+          if (col) {
+            textoToken = `[${col.role}:${tok.str.replace(/\s+/g, '')}]`;
+          }
+        }
+
         if (!linea) {
-          linea = tok.str;
+          linea = textoToken;
         } else {
           const hueco = tok.x - prevFin;
           // Insertamos espacio salvo que los fragmentos pertenezcan a la misma palabra.
-          linea += hueco > 1 || prevFin === -Infinity ? ` ${tok.str}` : tok.str;
+          linea += hueco > 1 || prevFin === -Infinity ? ` ${textoToken}` : textoToken;
         }
         prevFin = tok.width > 0 ? tok.x + tok.width : tok.x;
       }

@@ -735,10 +735,11 @@ export function FileImporterModal({ isOpen, onClose, legalEntityId, bankAccountI
                           className="rounded border border-outline-variant bg-surface px-2 py-1 text-xs"
                         />
                       </td>
-                      <td className="min-w-[220px] p-1.5">
+                      <td className="min-w-[280px] p-1.5">
                         <input
                           type="text"
                           aria-label="Descripción del movimiento"
+                          title={row.description}
                           value={row.description}
                           disabled={confirmandoPdf}
                           onChange={(e) => actualizarFilaPdf(row.id, { description: e.target.value })}

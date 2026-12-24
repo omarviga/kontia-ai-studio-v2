@@ -34,9 +34,16 @@ const FECHAS = [
 ];
 const FECHA_CORTA_BBVA = /^(\d{1,2})[\/.\-\s]([A-Za-zÁÉÍÓÚ]{3})\b/i;
 
-const RUIDO = /SALDO\s+(ANTERIOR|FINAL|INICIAL|PROMEDIO|DE\s+OPERACI[ÓO]N|LIQUIDACI[ÓO]N)|TOTAL(ES)?\b|SUBTOTAL|RESUMEN|P[ÁA]GINA\s+\d|PAGE\s+\d|ESTADO\s+DE\s+CUENTA|CONTINUACI[ÓO]N|FECHA\s+DE\s+CORTE|PERIODO\s+DEL|^\s*$|^[-=_]{4,}/i;
-const CARGO = /CARGO|RETIRO|PAGO|COMPRA|D[ÉE]BITO|ABONO\s+EN\s+CUENTA\s+NO|CHEQUE|COMISI[ÓO]N|IMPUESTO|N[ÓO]MINA|TRANSFERENCIA\s+(ENVIADA|REALIZADA)|SPEI\s+ENVIADO|DISP\s+EFECTIVO|IVA\s+COMISI/i;
-const ABONO = /ABONO|DEP[ÓO]SITO|CR[ÉE]DITO|TRANSFERENCIA\s+(RECIBIDA|ENTRANTE)|SPEI\s+RECIBIDO|COBRO|INTER[ÉE]S\s+GANADO|TRASPASO\s+DE/i;
+const RUIDO =
+  /SALDO\s+(?:ANTERIOR|FINAL|INICIAL|PROMEDIO|DE\s+OPERACI[ÓO]N|LIQUIDACI[ÓO]N)|^TOTAL(?:ES)?\b|SUBTOTAL|RESUMEN|P[ÁA]GINA\s+\d|PAGE\s+\d|ESTADO\s+DE\s+CUENTA|CONTINUACI[ÓO]N|FECHA\s+DE\s+CORTE|PERIODO\s+DEL|^BBVA\s+MEXICO,?\s+S\.?\s*A\.?|^Av\.?\s+Paseo\s+de\s+la\s+Reforma|^Estimado\s+Cliente|^Su\s+Estado\s+de\s+Cuenta\s+ha\s+sido\s+modificado|^Tambi[eé]n\s+le\s+informamos|^el\s+cual\s+puede\s+consultarlo|^Con\s+BBVA\s+adelante|^La\s+GAT\s+Real\s+es\s+el\s+rendimiento|^No\.?\s*(?:de\s+)?(?:Cuenta|Cliente|CLABE)\b|^MAESTRA\s+PYME\s+BBVA\b|^OPER\s+LIQ\s+COD\.?\s*DESCRIPCI[ÓO]N|^\s*$|^[-=_]{4,}/i;
+const INICIO_RESUMEN_FINAL =
+  /^(?:TOTAL\s+DE\s+MOVIMIENTOS|TOTAL\s+IMPORTE\s+(?:CARGOS|ABONOS)|CUADRO\s+RESUMEN|GLOSARIO\s+DE\s+ABREVIATURAS|ESTE\s+DOCUMENTO\s+ES\s+UNA\s+REPRESENTACI[ÓO]N\s+IMPRESA\s+DE\s+UN\s+CFDI)\b/i;
+const REINICIO_MOVIMIENTOS = /^(?:DETALLE\s+DE\s+MOVIMIENTOS|OPER\s+LIQ\s+COD\.?\s*DESCRIPCI[ÓO]N)\b/i;
+
+const ABONO =
+  /\b(?:C02|M97|T09|T20|W02|K51)\b|ABONO(?!\s+EN\s+CUENTA\s+NO)|DEP[ÓO]SITO|CR[ÉE]DITO|TRANSFERENCIA\s+(?:RECIBIDA|ENTRANTE)|(?:SPEI|TEF)\s+RECIBIDO|COBRO|INTER[ÉE]S\s+GANADO|TRASPASO\s+DE/i;
+const CARGO =
+  /\b(?:R01|C03|T17|P14|S39|S40|X01|K50)\b|CARGO|RETIRO|PAGO|COMPRA|D[ÉE]BITO|ABONO\s+EN\s+CUENTA\s+NO|CHEQUE\s+PAGADO|COMISI[ÓO]N|IMPUESTO|N[ÓO]MINA|TRANSFERENCIA\s+(?:ENVIADA|REALIZADA)|(?:SPEI|TEF)\s+ENVIADO|DISP\s+EFECTIVO|SERV\s+BANCA|IVA\s+COM/i;
 
 const limpiar = (texto: string): string =>
   texto
@@ -61,6 +68,16 @@ export function detectarAnioPeriodo(texto: string): string | null {
   return null;
 }
 
+const detectarSaldoInicial = (texto: string): number | null => {
+  const m =
+    /(?:SALDO\s+(?:DE\s+)?(?:OPERACI[ÓO]N\s+)?INICIAL|SALDO\s+ANTERIOR)\s+\$?\s*(-?\d{1,3}(?:,\d{3})*\.\d{2}|-?\d+\.\d{2})/i.exec(
+      texto,
+    );
+  if (!m?.[1]) return null;
+  const valor = parseAmount(m[1]);
+  return valor !== null && Number.isFinite(valor) ? valor : null;
+};
+
 /** Corrige confusiones de OCR sólo dentro de tokens numéricos (no toca las palabras). */
 const corregirNumero = (token: string): string =>
   token
@@ -74,19 +91,42 @@ const extraerImportes = (
   usarCorreccionOcr: boolean
 ): Array<{ valor: number; crudo: string }> => {
   const salida: Array<{ valor: number; crudo: string }> = [];
+  const sinEtiquetas = texto.replace(/\[(?:CARGO|ABONO|SALDO):([^\]]+)\]/g, ' $1 ');
   const preparado = usarCorreccionOcr
-    ? texto.replace(/[0-9OoIl|][0-9OoIl|.,]*/g, (token) =>
+    ? sinEtiquetas.replace(/[0-9OoIl|][0-9OoIl|.,]*/g, (token) =>
         /\d/.test(token) ? corregirNumero(token) : token
       )
-    : texto;
+    : sinEtiquetas;
+  // Solo importes monetarios con centavos (.dd) para no capturar referencias o folios enteros.
   const regex =
-    /-?\(?\$?\s?\d{1,3}(?:[,\s]\d{3})*(?:\.\d{2})\)?|-?\(?\$?\s?\d+\.\d{2}\)?/g;
+    /-?\(?\$?\s?\d{1,3}(?:[,\s]\d{3})*\.\d{2}\)?|-?\(?\$?\s?\d+\.\d{2}\)?/g;
   for (const match of preparado.matchAll(regex)) {
     const crudo = match[0];
     const valor = parseAmount(crudo);
     if (valor !== null && Number.isFinite(valor)) salida.push({ valor, crudo });
   }
   return salida;
+};
+
+const extraerEtiquetasColumna = (texto: string): {
+  cargos: Array<{ valor: number; crudo: string }>;
+  abonos: Array<{ valor: number; crudo: string }>;
+  saldos: Array<{ valor: number; crudo: string }>;
+} => {
+  const cargos: Array<{ valor: number; crudo: string }> = [];
+  const abonos: Array<{ valor: number; crudo: string }> = [];
+  const saldos: Array<{ valor: number; crudo: string }> = [];
+  const re = /\[(CARGO|ABONO|SALDO):([^\]]+)\]/g;
+  for (const m of texto.matchAll(re)) {
+    const rol = m[1];
+    const crudo = m[2];
+    const valor = parseAmount(crudo);
+    if (valor === null || !Number.isFinite(valor)) continue;
+    if (rol === 'CARGO') cargos.push({ valor, crudo });
+    else if (rol === 'ABONO') abonos.push({ valor, crudo });
+    else saldos.push({ valor, crudo });
+  }
+  return { cargos, abonos, saldos };
 };
 
 const coincidirFecha = (
@@ -141,13 +181,13 @@ const fechaDeLinea = (
   };
 };
 
-/** Descripción sin importes, fechas ni ruido de columnas. */
+/** Descripción sin importes, etiquetas de columna, fechas ni ruido de columnas. */
 const descripcionDe = (
   bloque: string,
   resto: string,
   usarCorreccionOcr: boolean
 ): string => {
-  let texto = resto;
+  let texto = resto.replace(/\[(?:CARGO|ABONO|SALDO):[^\]]+\]/g, ' ');
   for (const { crudo } of extraerImportes(bloque, usarCorreccionOcr)) {
     texto = texto.replace(crudo, ' ');
   }
@@ -169,13 +209,61 @@ const finalizar = (
   usarCorreccionOcr: boolean
 ): void => {
   const bloqueTexto = limpiar(bloque.lineas.join(' '));
-  const importes = extraerImportes(bloqueTexto, usarCorreccionOcr);
-  if (importes.length === 0) return;
+  const etiquetas = extraerEtiquetasColumna(bloqueTexto);
+  const tieneEtiquetasColumna =
+    etiquetas.cargos.length > 0 || etiquetas.abonos.length > 0;
 
-  const saldo = importes.length >= 2 ? importes[importes.length - 1].valor : null;
-  const candidatos = saldo !== null ? importes.slice(0, -1) : importes;
-  const noCero = candidatos.filter((c) => Math.abs(c.valor) > 0.001);
-  if (noCero.length === 0) {
+  let elegido: { valor: number; crudo: string } | null = null;
+  let saldo: number | null = null;
+  let tipo: 'credit' | 'debit' | null = null;
+
+  if (tieneEtiquetasColumna) {
+    if (etiquetas.abonos.length > 0 && etiquetas.cargos.length === 0) {
+      elegido = etiquetas.abonos[0];
+      tipo = 'credit';
+    } else if (etiquetas.cargos.length > 0 && etiquetas.abonos.length === 0) {
+      elegido = etiquetas.cargos[0];
+      tipo = 'debit';
+    } else if (etiquetas.cargos.length > 0) {
+      elegido = etiquetas.cargos[0];
+    }
+    // En BBVA la primera columna de saldo es `SALDO OPERACIÓN`, que concilia con cada movimiento.
+    if (etiquetas.saldos.length > 0) {
+      saldo = etiquetas.saldos[0].valor;
+    }
+  } else {
+    const importes = extraerImportes(bloqueTexto, usarCorreccionOcr);
+    if (importes.length === 0) return;
+
+    // BBVA en texto plano sin coordenadas puede traer 1 monto (`[monto]`) o 3 (`[monto, saldoOp, saldoLiq]`).
+    if (importes.length >= 3) {
+      saldo = importes[importes.length - 2].valor;
+      const candidatos = importes.slice(0, -2);
+      const noCero = candidatos.filter((c) => Math.abs(c.valor) > 0.001);
+      elegido = noCero[0] ?? candidatos[0] ?? null;
+    } else {
+      saldo = importes.length === 2 ? importes[1].valor : null;
+      const candidatos = saldo !== null ? importes.slice(0, -1) : importes;
+      const noCero = candidatos.filter((c) => Math.abs(c.valor) > 0.001);
+      if (noCero.length === 0) {
+        errores.push({
+          row: bloque.numero,
+          field: 'importe',
+          value: bloqueTexto,
+          message: 'El bloque tiene importes en cero; no se puede determinar el movimiento.',
+        });
+        return;
+      }
+      elegido =
+        noCero.length === 1
+          ? noCero[0]
+          : noCero.reduce((mayor, actual) =>
+              Math.abs(actual.valor) > Math.abs(mayor.valor) ? actual : mayor
+            );
+    }
+  }
+
+  if (!elegido || Math.abs(elegido.valor) <= 0.001) {
     errores.push({
       row: bloque.numero,
       field: 'importe',
@@ -184,24 +272,34 @@ const finalizar = (
     });
     return;
   }
-  const elegido = noCero.length === 1
-    ? noCero[0]
-    : noCero.reduce((mayor, actual) => (Math.abs(actual.valor) > Math.abs(mayor.valor) ? actual : mayor));
 
   const descripcion =
-    descripcionDe(bloqueTexto, [bloque.resto, ...bloque.lineas.slice(1)].join(' '), usarCorreccionOcr) ||
-    'Movimiento sin descripción';
-  let tipo: 'credit' | 'debit' | null = null;
-  const negativo = /^\s*-/.test(elegido.crudo) || /^\s*\(/.test(elegido.crudo);
-  const diferencia =
-    saldo !== null && anterior.saldo !== null ? Math.round((saldo - anterior.saldo) * 100) / 100 : null;
+    descripcionDe(
+      bloqueTexto,
+      [bloque.resto, ...bloque.lineas.slice(1)].join(' '),
+      usarCorreccionOcr
+    ) || 'Movimiento sin descripción';
 
-  if (negativo) tipo = 'debit';
-  else if (CARGO.test(descripcion)) tipo = 'debit';
-  else if (ABONO.test(descripcion)) tipo = 'credit';
-  else if (saldo !== null && anterior.saldo !== null && diferencia !== null) {
-    if (Math.abs(Math.abs(diferencia) - Math.abs(elegido.valor)) <= 0.01) {
+  if (!tipo) {
+    const negativo = /^\s*-/.test(elegido.crudo) || /^\s*\(/.test(elegido.crudo);
+    const diferencia =
+      saldo !== null && anterior.saldo !== null
+        ? Math.round((saldo - anterior.saldo) * 100) / 100
+        : null;
+
+    if (negativo) tipo = 'debit';
+    else if (
+      saldo !== null &&
+      anterior.saldo !== null &&
+      diferencia !== null &&
+      Math.abs(Math.abs(diferencia) - Math.abs(elegido.valor)) <= 0.05 &&
+      Math.abs(diferencia) > 0.001
+    ) {
       tipo = diferencia > 0 ? 'credit' : 'debit';
+    } else if (ABONO.test(descripcion)) {
+      tipo = 'credit';
+    } else if (CARGO.test(descripcion)) {
+      tipo = 'debit';
     }
   }
 
@@ -248,8 +346,9 @@ export function parsearTextoOcr(
   const banco = opciones.banco ?? detectBank(texto) ?? 'BBVA';
   const errores: ParseError[] = [];
   const transacciones: CanonicalTransaction[] = [];
-  const anterior: { saldo: number | null } = { saldo: null };
+  const anterior: { saldo: number | null } = { saldo: detectarSaldoInicial(texto) };
   let bloque: Bloque | null = null;
+  let enResumenFinal = false;
 
   const cerrar = () => {
     if (bloque) finalizar(bloque, anterior, transacciones, errores, usarCorreccionOcr);
@@ -257,6 +356,18 @@ export function parsearTextoOcr(
   };
 
   lineas.forEach((linea, indice) => {
+    if (REINICIO_MOVIMIENTOS.test(linea)) {
+      cerrar();
+      enResumenFinal = false;
+      return;
+    }
+    if (INICIO_RESUMEN_FINAL.test(linea)) {
+      cerrar();
+      enResumenFinal = true;
+      return;
+    }
+    if (enResumenFinal) return;
+
     if (RUIDO.test(linea)) {
       cerrar();
       return;
