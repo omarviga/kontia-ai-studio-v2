@@ -1,15 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Link2, X } from 'lucide-react';
+import { Link2, Plus, Sparkles, X } from 'lucide-react';
 import {
   correspondenciaActiva,
+  inicializarCuentasBancoCatalogo,
+  listarCuentasActivoCatalogo,
   vincularCuentaBancaria,
+  type CuentaActivoBanco,
   type VinculoBancario,
 } from '@/kontia/services/contabilidad/correspondenciaBancaria';
-import {
-  listarCuentasCatalogo,
-  type CuentaCatalogo,
-} from '@/kontia/services/contabilidad/clasificacionAsistidaService';
 import { notificarActualizacionBancos } from '@/kontia/hooks/useBankRealtimeSync';
 
 interface VinculoContableModalProps {
@@ -33,23 +32,27 @@ export function VinculoContableModal({
 }: VinculoContableModalProps) {
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [seeding, setSeeding] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [cuentasActivo, setCuentasActivo] = useState<CuentaCatalogo[]>([]);
+  const [aviso, setAviso] = useState<string | null>(null);
+  const [cuentasActivo, setCuentasActivo] = useState<CuentaActivoBanco[]>([]);
+  const [inactivasCount, setInactivasCount] = useState(0);
   const [vinculoActual, setVinculoActual] = useState<VinculoBancario | null>(null);
   const [accountId, setAccountId] = useState('');
 
   const cargar = useCallback(async () => {
     setLoading(true);
     setError(null);
+    setAviso(null);
     try {
       const [vinculos, catalogo] = await Promise.all([
         correspondenciaActiva(legalEntityId),
-        listarCuentasCatalogo(organizationId, legalEntityId),
+        listarCuentasActivoCatalogo(organizationId, legalEntityId),
       ]);
       const actual = vinculos.find((v) => v.bankAccountId === bankAccountId) ?? null;
-      const activos = catalogo.filter((c) => c.type === 'asset');
       setVinculoActual(actual);
-      setCuentasActivo(activos);
+      setCuentasActivo(catalogo.cuentas);
+      setInactivasCount(catalogo.inactivasCount);
       setAccountId(actual?.accountId ?? '');
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -64,6 +67,34 @@ export function VinculoContableModal({
   }, [isOpen, cargar]);
 
   if (!isOpen) return null;
+
+  const crearCuentasBanco = async (soloNuevaCuentaBanco: boolean) => {
+    setSeeding(true);
+    setError(null);
+    setAviso(null);
+    try {
+      const res = await inicializarCuentasBancoCatalogo({
+        organizationId,
+        legalEntityId,
+        bankAccountLabel,
+        soloNuevaCuentaBanco,
+      });
+      setCuentasActivo(res.cuentas);
+      setInactivasCount(res.inactivasCount);
+      if (res.cuentaSugeridaId) {
+        setAccountId(res.cuentaSugeridaId);
+      }
+      setAviso(
+        soloNuevaCuentaBanco
+          ? 'Se creó la cuenta contable de Bancos (102.01). Haz clic en «Guardar vínculo» para confirmar.'
+          : 'Catálogo base y cuenta de Bancos creados. Haz clic en «Guardar vínculo» para confirmar.',
+      );
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSeeding(false);
+    }
+  };
 
   const guardar = async () => {
     if (!accountId) return;
@@ -94,6 +125,8 @@ export function VinculoContableModal({
       setSaving(false);
     }
   };
+
+  const ocupado = saving || seeding;
 
   return createPortal(
     <div
@@ -131,28 +164,47 @@ export function VinculoContableModal({
 
         {vinculoActual && (
           <p className="mt-3 rounded-lg border border-outline-variant bg-surface-container-low px-3 py-2 text-xs text-on-surface-variant">
-            Vínculo vigente: <strong className="text-on-surface">{vinculoActual.accountCode} · {vinculoActual.accountName}</strong> desde {vinculoActual.validFrom}.
+            Vínculo vigente:{' '}
+            <strong className="text-on-surface">
+              {vinculoActual.accountCode} · {vinculoActual.accountName}
+            </strong>{' '}
+            desde {vinculoActual.validFrom}.
           </p>
         )}
 
         {error && (
-          <p role="alert" className="mt-3 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-sm text-rose-800">
+          <p
+            role="alert"
+            className="mt-3 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-sm text-rose-800"
+          >
             {error}
+          </p>
+        )}
+
+        {aviso && (
+          <p
+            role="status"
+            className="mt-3 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-900"
+          >
+            {aviso}
           </p>
         )}
 
         {loading ? (
           <p className="mt-4 text-sm text-on-surface-variant">Cargando cuentas del catálogo…</p>
         ) : (
-          <div className="mt-4 space-y-2">
-            <label htmlFor="select-cuenta-contable-vinculo" className="block text-xs font-medium text-on-surface-variant">
+          <div className="mt-4 space-y-2.5">
+            <label
+              htmlFor="select-cuenta-contable-vinculo"
+              className="block text-xs font-medium text-on-surface-variant"
+            >
               Cuenta contable de activo
             </label>
             <select
               id="select-cuenta-contable-vinculo"
               value={accountId}
               onChange={(e) => setAccountId(e.target.value)}
-              disabled={saving}
+              disabled={ocupado}
               className="h-10 w-full rounded-lg border border-outline-variant bg-surface px-3 text-sm text-on-surface focus:outline-none focus:ring-1 focus:ring-primary"
             >
               <option value="">— Selecciona una cuenta —</option>
@@ -162,10 +214,47 @@ export function VinculoContableModal({
                 </option>
               ))}
             </select>
-            {cuentasActivo.length === 0 && (
-              <p className="text-xs text-amber-800">
-                No hay cuentas de activo en el catálogo de esta empresa.
-              </p>
+
+            {cuentasActivo.length === 0 ? (
+              <div className="rounded-xl border border-amber-300 bg-amber-50/80 p-3 text-xs text-amber-950">
+                <p className="font-medium">
+                  {inactivasCount > 0
+                    ? `Esta empresa tiene ${inactivasCount} cuenta(s) de activo inactivas y ninguna activa disponible.`
+                    : 'No hay cuentas de activo en el catálogo de esta empresa.'}
+                </p>
+                <p className="mt-1 text-amber-900">
+                  Inicializa el catálogo contable base y la cuenta de Bancos (102.01) para vincular
+                  esta cuenta bancaria sin salir de aquí.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => void crearCuentasBanco(false)}
+                  disabled={ocupado}
+                  className="mt-2.5 inline-flex items-center gap-1.5 rounded-lg bg-amber-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-950 disabled:opacity-50"
+                >
+                  <Sparkles size={14} aria-hidden="true" />
+                  {seeding
+                    ? 'Creando catálogo y cuenta…'
+                    : inactivasCount > 0
+                      ? 'Reactivar o crear cuenta de Bancos'
+                      : 'Crear catálogo base y cuenta de Bancos'}
+                </button>
+              </div>
+            ) : (
+              <div className="flex items-center justify-between gap-2 pt-0.5">
+                <span className="text-[11px] text-on-surface-variant">
+                  ¿Necesitas una cuenta contable dedicada para {bankAccountLabel}?
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void crearCuentasBanco(true)}
+                  disabled={ocupado}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-outline-variant px-2.5 py-1 text-xs font-medium text-on-surface hover:bg-surface-container-low disabled:opacity-50"
+                >
+                  <Plus size={13} aria-hidden="true" />
+                  {seeding ? 'Creando…' : 'Crear cuenta 102.01'}
+                </button>
+              </div>
             )}
           </div>
         )}
@@ -174,7 +263,7 @@ export function VinculoContableModal({
           <button
             type="button"
             onClick={onClose}
-            disabled={saving}
+            disabled={ocupado}
             className="rounded-lg border border-outline-variant px-4 py-2 text-sm font-medium text-on-surface hover:bg-surface-container-low"
           >
             Cancelar
@@ -182,7 +271,7 @@ export function VinculoContableModal({
           <button
             type="button"
             onClick={() => void guardar()}
-            disabled={loading || saving || !accountId}
+            disabled={loading || ocupado || !accountId}
             className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-on-primary disabled:opacity-50"
           >
             <Link2 size={15} aria-hidden="true" />

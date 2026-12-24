@@ -19,6 +19,7 @@ import {
   type CierreMensual,
 } from "@/kontia/services/contabilidad/cierreMensualService";
 import { PreCierreMultiempresaPanel } from "@/kontia/components/cierre/PreCierreMultiempresaPanel";
+import { ComparacionCruzadaIvaIsrPanel } from "@/kontia/components/obligaciones/ComparacionCruzadaIvaIsrPanel";
 import { EVENTO_CFDI_ACTUALIZADO } from "@/kontia/lib/invalidarCfdi";
 import { descargarCsv } from "@/kontia/lib/csvExport";
 
@@ -583,6 +584,16 @@ export default function CierreMensualPage() {
             conciliado, obligaciones presentadas), no por pantallas visitadas.
           </p>
         </>
+      )}
+
+      {orgId && entidadCierre && entidadActual?.rfc && (
+        <ComparacionCruzadaIvaIsrPanel
+          organizationId={orgId}
+          legalEntityId={entidadCierre}
+          rfcEntidad={entidadActual.rfc}
+          empresaNombre={entidadActual.legal_name ?? entidadActual.rfc}
+          periodo={mes}
+        />
       )}
 
       {orgId && (

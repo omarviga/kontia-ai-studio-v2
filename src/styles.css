@@ -524,7 +524,8 @@
   .portal-publico .portal-no-print { display: none !important; }
   .portal-publico .break-inside-avoid { break-inside: avoid; page-break-inside: avoid; }
   .portal-publico section { box-shadow: none !important; border-color: #d8dee6 !important; break-inside: avoid; page-break-inside: avoid; }
-  .portal-publico .recharts-responsive-container { height: 190px !important; }
+  .portal-publico .recharts-responsive-container { height: 180px !important; }
+  .portal-publico table { font-size: 11px !important; }
   }
 
 /* Private owner console — auth + CRM comercial (fuera del workspace de clientes). */

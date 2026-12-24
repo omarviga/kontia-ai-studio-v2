@@ -20,12 +20,9 @@ describe("POST /api/csf/analyze", () => {
   });
 
   it("exige token Bearer cuando Supabase Auth está configurado", async () => {
-    const res = await manejarPeticionAnalisisCsf(
-      makeRequest({ rawText: "RFC: HRA811221Q94" }),
-      {
-        isAuthConfiguredFn: () => true,
-      },
-    );
+    const res = await manejarPeticionAnalisisCsf(makeRequest({ rawText: "RFC: HRA811221Q94" }), {
+      isAuthConfiguredFn: () => true,
+    });
     expect(res.status).toBe(401);
   });
 
@@ -156,57 +153,48 @@ describe("POST /api/csf/analyze", () => {
   });
 
   it("devuelve 502 si Gemini entrega JSON inválido", async () => {
-    const res = await manejarPeticionAnalisisCsf(
-      makeRequest({ rawText: "texto cualquiera" }),
-      {
-        isAuthConfiguredFn: () => false,
-        createClientFn: () => ({
-          interactions: {
-            create: async () => ({ output_text: "no es json valido {" }),
-          },
-        }),
-      },
-    );
+    const res = await manejarPeticionAnalisisCsf(makeRequest({ rawText: "texto cualquiera" }), {
+      isAuthConfiguredFn: () => false,
+      createClientFn: () => ({
+        interactions: {
+          create: async () => ({ output_text: "no es json valido {" }),
+        },
+      }),
+    });
     expect(res.status).toBe(502);
   });
 
   it("propaga errores 429 y 403 de Gemini con mensajes claros", async () => {
-    const res429 = await manejarPeticionAnalisisCsf(
-      makeRequest({ rawText: "RFC: HRA811221Q94" }),
-      {
-        isAuthConfiguredFn: () => false,
-        createClientFn: () => ({
-          interactions: {
-            create: async () => {
-              const err = new Error("RESOURCE_EXHAUSTED: quota exceeded") as Error & {
-                status: number;
-              };
-              err.status = 429;
-              throw err;
-            },
+    const res429 = await manejarPeticionAnalisisCsf(makeRequest({ rawText: "RFC: HRA811221Q94" }), {
+      isAuthConfiguredFn: () => false,
+      createClientFn: () => ({
+        interactions: {
+          create: async () => {
+            const err = new Error("RESOURCE_EXHAUSTED: quota exceeded") as Error & {
+              status: number;
+            };
+            err.status = 429;
+            throw err;
           },
-        }),
-      },
-    );
+        },
+      }),
+    });
     expect(res429.status).toBe(429);
     const body429 = (await res429.json()) as { error: string };
     expect(body429.error).toMatch(/cuota|Settings > Secrets/i);
 
-    const res403 = await manejarPeticionAnalisisCsf(
-      makeRequest({ rawText: "RFC: HRA811221Q94" }),
-      {
-        isAuthConfiguredFn: () => false,
-        createClientFn: () => ({
-          interactions: {
-            create: async () => {
-              const err = new Error("PERMISSION_DENIED") as Error & { status: number };
-              err.status = 403;
-              throw err;
-            },
+    const res403 = await manejarPeticionAnalisisCsf(makeRequest({ rawText: "RFC: HRA811221Q94" }), {
+      isAuthConfiguredFn: () => false,
+      createClientFn: () => ({
+        interactions: {
+          create: async () => {
+            const err = new Error("PERMISSION_DENIED") as Error & { status: number };
+            err.status = 403;
+            throw err;
           },
-        }),
-      },
-    );
+        },
+      }),
+    });
     expect(res403.status).toBe(403);
     const body403 = (await res403.json()) as { error: string };
     expect(body403.error).toMatch(/Settings > Secrets/i);

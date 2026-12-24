@@ -168,7 +168,19 @@ export default {
       }
       const handler = await getServerEntry();
       const response = await handler.fetch(request, env, ctx);
-      return await normalizeCatastrophicSsrResponse(response);
+      const normalizada = await normalizeCatastrophicSsrResponse(response);
+      if (url.pathname.startsWith("/portal/")) {
+        const headers = new Headers(normalizada.headers);
+        headers.set("Referrer-Policy", "no-referrer");
+        headers.set("X-Robots-Tag", "noindex, nofollow, noarchive");
+        headers.set("Cache-Control", "no-store, private");
+        return new Response(normalizada.body, {
+          status: normalizada.status,
+          statusText: normalizada.statusText,
+          headers,
+        });
+      }
+      return normalizada;
     } catch (error) {
       console.error(error);
       return new Response(renderErrorPage(), {

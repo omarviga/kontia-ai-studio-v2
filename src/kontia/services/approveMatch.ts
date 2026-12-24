@@ -38,6 +38,10 @@ import { generarUuid } from '@/kontia/lib/uuid';
 import { registrarDecisionAudit } from './auditDecision';
 import { construirBorradorRegenerado, necesitaBorrador } from './regenerarBorradorMatch';
 import { etiquetaCuentaBancaria } from './contabilidad/bloqueoSinVinculo';
+import {
+  conCompatSatPolizaType,
+  sinCampoSatPolizaType,
+} from './contabilidad/journalPolizaCompat';
 import type {
   BankTransaction,
   CfdiDocument,
@@ -183,7 +187,7 @@ async function asegurarBorrador(
     .limit(1);
   const entryNumber = Number(ultimo?.[0]?.entry_number ?? 0) + 1;
 
-  const { error: errEntry } = await sb.from('journal_entries').insert({
+  const payloadEntry = {
     id: entryId,
     organization_id: String(match.organization_id),
     legal_entity_id: String(match.legal_entity_id),
@@ -196,7 +200,11 @@ async function asegurarBorrador(
     status: 'draft',
     reconciliation_match_id: matchId,
     created_by: userId,
-  });
+  };
+  const { error: errEntry } = await conCompatSatPolizaType(
+    () => sb.from('journal_entries').insert(payloadEntry),
+    () => sb.from('journal_entries').insert(sinCampoSatPolizaType(payloadEntry)),
+  );
   if (errEntry) throw new Error(`Creando la póliza regenerada: ${errEntry.message}`);
 
   const filasLinea = (poliza.lines ?? []).map((l, i) => ({
