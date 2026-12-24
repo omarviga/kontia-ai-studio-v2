@@ -272,10 +272,8 @@ export async function procesarPdfOcr(
 
   avisar({ fase: 'pdf', pagina: 0, totalPaginas: 0, porcentaje: 2, mensaje: 'Leyendo PDF…' });
 
-  const pdfjs = await import('pdfjs-dist');
-  // El worker se sirve como asset estático desde public/ (ver scripts/preparar-pdf-worker.mjs).
-  // Evita el fallo de ?url con pnpm en el servidor de desarrollo.
-  pdfjs.GlobalWorkerOptions.workerSrc = '/pdf.worker.min.mjs';
+  const { cargarPdfJs } = await import('@/kontia/lib/pdfjsLoader');
+  const pdfjs = await cargarPdfJs();
 
   const data = new Uint8Array(await file.arrayBuffer());
   const tarea = pdfjs.getDocument({ data });

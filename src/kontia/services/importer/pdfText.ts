@@ -148,8 +148,8 @@ export async function extraerTextoPdf(
 
   avisar({ fase: 'pdf', pagina: 0, totalPaginas: 0, porcentaje: 5, mensaje: 'Leyendo texto del PDF…' });
 
-  const pdfjs = await import('pdfjs-dist');
-  pdfjs.GlobalWorkerOptions.workerSrc = '/pdf.worker.min.mjs';
+  const { cargarPdfJs } = await import('@/kontia/lib/pdfjsLoader');
+  const pdfjs = await cargarPdfJs();
 
   const data = new Uint8Array(await file.arrayBuffer());
   const tarea = pdfjs.getDocument({ data });

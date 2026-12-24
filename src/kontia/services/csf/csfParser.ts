@@ -877,8 +877,8 @@ export async function extraerCsfDeArchivo(
 
   onProgreso?.(`Leyendo ${file.name}…`);
   const bytes = new Uint8Array(await file.arrayBuffer());
-  const pdfjs = await import("pdfjs-dist");
-  pdfjs.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs";
+  const { cargarPdfJs } = await import("@/kontia/lib/pdfjsLoader");
+  const pdfjs = await cargarPdfJs();
 
   const task = pdfjs.getDocument({ data: bytes });
   const paginas: CsfPdfPageItems[] = [];
