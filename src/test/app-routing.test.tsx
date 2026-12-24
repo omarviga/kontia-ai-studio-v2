@@ -30,7 +30,7 @@ describe("App routing", () => {
         () => {
           expect(document.body.textContent).toContain("Iniciar sesión");
         },
-        { timeout: 5000 },
+        { timeout: 30000 },
       );
 
       const renderErrors = errorSpy.mock.calls

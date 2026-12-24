@@ -36,7 +36,7 @@ async function construirDescargas(files: ArchivoContable[]) {
   const resultado: Array<{ nombre: string; sha256: string; base64: string; xml: string }> = [];
   for (const archivo of files) {
     const bytes = zipSync(
-      { [archivo.nombre]: [strToU8(archivo.xml), { mtime: new Date("1980-01-01T00:00:00Z") }] },
+      { [archivo.nombre]: [strToU8(archivo.xml), { mtime: new Date(1980, 0, 1) }] },
       { level: 6 },
     );
     resultado.push({

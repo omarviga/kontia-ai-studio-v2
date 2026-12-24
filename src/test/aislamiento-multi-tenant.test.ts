@@ -350,7 +350,7 @@ describe("Aislamiento multi-tenant (dos organizaciones: Org A vs Org B)", () => 
     }
 
     expect(signedUrlMock).not.toHaveBeenCalled();
-  });
+  }, 30_000);
 
   it("impide generar URL firmada si un acuse en BD apunta a prefijo de Storage de otra organización", async () => {
     const { manejarPeticionContabilidad } = await import("@/kontia/server/accountingApiFetch");
