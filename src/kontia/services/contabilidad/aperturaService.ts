@@ -24,7 +24,7 @@
 import { getSupabase } from '@/kontia/lib/supabase';
 import { registrarDecisionAudit } from '@/kontia/services/auditDecision';
 import { redondear2, type CuentaContable } from './tipos';
-import { conCompatSatPolizaType, sinCampoSatPolizaType } from './journalPolizaCompat';
+import { insertarJournalEntryCompat } from './journalPolizaCompat';
 
 export interface FilaApertura {
   accountId: string;
@@ -385,9 +385,9 @@ export async function generarPolizaApertura(entrada: {
     posted_by: usuario,
     created_by: usuario,
   };
-  const { data: creada, error: errEntry } = await conCompatSatPolizaType(
-    () => sb.from('journal_entries').insert(payloadApertura).select('id').single(),
-    () => sb.from('journal_entries').insert(sinCampoSatPolizaType(payloadApertura)).select('id').single(),
+  const { data: creada, error: errEntry } = await insertarJournalEntryCompat(
+    payloadApertura,
+    (body) => sb.from('journal_entries').insert(body).select('id').single(),
   );
   if (errEntry || !creada) throw new Error(`Creando la póliza de apertura: ${errEntry?.message}`);
 

@@ -12,6 +12,7 @@ import {
   SAT_CATALOGO_POSTABLES,
 } from "@/kontia/data/satCatalogoAnexo24";
 import { parsearNomina12 } from "@/kontia/services/nomina/parserNomina12";
+import { insertarJournalEntryCompat } from "@/kontia/services/contabilidad/journalPolizaCompat";
 import type { SatSetupStatus } from "@/kontia/services/satOnboarding";
 
 const sampleStatus: SatSetupStatus = {
@@ -276,5 +277,63 @@ describe("Auditoría Hielo Polar — regresiones clave", () => {
     );
     expect(carteraSrc).not.toContain("bank_accounts!inner");
     expect(carteraSrc).toContain("cargarMovimientosBancariosMxn");
+  });
+
+  it("reintenta insert en journal_entries sin created_by/posted_by/sat_poliza_type y patch SQL incluye las 3 columnas", async () => {
+    const vistos: string[][] = [];
+    const res = await insertarJournalEntryCompat(
+      {
+        organization_id: "org1",
+        legal_entity_id: "le1",
+        entry_type: "diario",
+        sat_poliza_type: "A",
+        created_by: "u1",
+        posted_by: "u1",
+        concept: "Póliza de apertura",
+      },
+      async (body) => {
+        vistos.push(Object.keys(body).sort());
+        if ("created_by" in body) {
+          return {
+            error: {
+              code: "42703",
+              message: 'column "created_by" of relation "journal_entries" does not exist',
+            },
+          };
+        }
+        if ("sat_poliza_type" in body) {
+          return {
+            error: {
+              code: "PGRST204",
+              message:
+                "Could not find the 'sat_poliza_type' column of 'journal_entries' in the schema cache",
+            },
+          };
+        }
+        if ("posted_by" in body) {
+          return {
+            error: {
+              code: "42703",
+              message: 'column "posted_by" of relation "journal_entries" does not exist',
+            },
+          };
+        }
+        return { error: null };
+      },
+    );
+    expect(res.error).toBeNull();
+    expect(vistos).toHaveLength(4);
+    expect(vistos.at(-1)).not.toContain("created_by");
+    expect(vistos.at(-1)).not.toContain("sat_poliza_type");
+    expect(vistos.at(-1)).not.toContain("posted_by");
+
+    const sql = readFileSync(
+      resolve(process.cwd(), "db/kontia/fix_journal_entries_apertura.sql"),
+      "utf8",
+    );
+    expect(sql).toContain("add column if not exists sat_poliza_type text");
+    expect(sql).toContain("add column if not exists created_by uuid");
+    expect(sql).toContain("add column if not exists posted_by uuid");
+    expect(sql).toContain("create or replace function public.approve_accounting_proposal");
   });
 });

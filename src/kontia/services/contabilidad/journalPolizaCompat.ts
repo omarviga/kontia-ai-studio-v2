@@ -104,3 +104,62 @@ export function sinCampoSatPolizaType<T extends Record<string, unknown>>(
   const { sat_poliza_type: _omitido, ...resto } = payload;
   return resto;
 }
+
+const COLUMNAS_OPCIONALES_JOURNAL_ENTRIES = [
+  'sat_poliza_type',
+  'created_by',
+  'posted_by',
+  'posted_at',
+] as const;
+
+/**
+ * Extrae el nombre de la columna faltante en `journal_entries` cuando Postgres/PostgREST
+ * devuelve 42703 / PGRST204 para columnas opcionales de auditoría o tipo SAT.
+ */
+export function detectarColumnaOpcionalFaltante(
+  error: ErrorDbLike | null | undefined,
+): (typeof COLUMNAS_OPCIONALES_JOURNAL_ENTRIES)[number] | null {
+  if (!error) return null;
+  const msg = String(error.message ?? '');
+  const code = String(error.code ?? '');
+  const esErrorColumna =
+    code === '42703' ||
+    code === 'PGRST204' ||
+    /does not exist|no existe|schema cache|could not find/i.test(msg);
+  if (!esErrorColumna) return null;
+  for (const col of COLUMNAS_OPCIONALES_JOURNAL_ENTRIES) {
+    if (new RegExp(`\\b${col}\\b`, 'i').test(msg)) {
+      return col;
+    }
+  }
+  return null;
+}
+
+/**
+ * Inserta en `journal_entries` reintentando sin las columnas opcionales que falten
+ * en instancias antiguas (`sat_poliza_type`, `created_by`, `posted_by`, `posted_at`).
+ */
+export async function insertarJournalEntryCompat<
+  TResp extends { error: ErrorDbLike | null },
+>(
+  payload: Record<string, unknown>,
+  ejecutar: (body: Record<string, unknown>) => PromiseLike<TResp>,
+): Promise<TResp> {
+  const actual: Record<string, unknown> = { ...payload };
+  const omitidas = new Set<string>();
+  for (let intento = 0; intento <= COLUMNAS_OPCIONALES_JOURNAL_ENTRIES.length; intento++) {
+    const resp = await ejecutar(actual);
+    if (!resp.error) return resp;
+    const faltante = detectarColumnaOpcionalFaltante(resp.error);
+    if (!faltante || omitidas.has(faltante) || !(faltante in actual)) {
+      return resp;
+    }
+    if (faltante === 'sat_poliza_type') {
+      registrarResultadoSatPolizaType(resp.error);
+    }
+    omitidas.add(faltante);
+    delete actual[faltante];
+  }
+  return ejecutar(actual);
+}
+
