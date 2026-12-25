@@ -21,7 +21,7 @@ import { generarTxtDiot } from "./diotService";
 import type { ArchivoContable } from "./contabilidad/paqueteAnexo24";
 import type { PaqueteMensual } from "./paqueteMensualService";
 
-const MTIME_REPRODUCIBLE = new Date(1980, 0, 1);
+const MTIME_REPRODUCIBLE = new Date("1980-01-01T00:00:00Z");
 
 export interface ArchivoEmpaquetado {
   nombre: string;

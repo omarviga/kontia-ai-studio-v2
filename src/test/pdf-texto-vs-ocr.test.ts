@@ -198,4 +198,41 @@ describe("PDF digital vs OCR — regresión estado de cuenta BBVA", () => {
     expect(pdfjs.GlobalWorkerOptions.workerSrc).toContain("pdf.worker.min");
     expect(pdfjs.GlobalWorkerOptions.workerSrc).not.toBe("/pdf.worker.min.mjs");
   });
+
+  it("extrae cargos, abonos, referencias SPEI y saldos en un lote sintético estilo BBVA", () => {
+    const loteSintetico = `--- PÁGINA 1 ---
+BBVA México, S.A.
+Estado de Cuenta
+Periodo DEL 01/11/2026 AL 30/11/2026
+01/NOV 01/NOV M97 DEPOSITO CHEQUE BBVA Ref. 444024850 12,315.99 112,315.99
+04/NOV 04/NOV FAC GASOL 424 Ref. 0027685026 1,850.50 110,465.49
+08/NOV 08/NOV SPEI RECIBIDO CLIENTE PRUEBA Ref. 998877665 25,000.00 135,465.49
+12/NOV 12/NOV PAGO PROVEEDOR INSUMOS Ref. 0058330013 4,200.00 131,265.49`;
+
+    const resultado = parsearTextoOcr(loteSintetico, { origen: "pdf_text" });
+    const cargos = resultado.transactions.filter((t) => t.transaction_type === "debit");
+    const abonos = resultado.transactions.filter((t) => t.transaction_type === "credit");
+    const sumaCargos = Math.round(cargos.reduce((s, t) => s + t.amount, 0) * 100) / 100;
+    const sumaAbonos = Math.round(abonos.reduce((s, t) => s + t.amount, 0) * 100) / 100;
+
+    expect(resultado.errors).toHaveLength(0);
+    expect(resultado.transactions).toHaveLength(4);
+    expect(cargos).toHaveLength(2);
+    expect(abonos).toHaveLength(2);
+    expect(sumaCargos).toBe(6050.5);
+    expect(sumaAbonos).toBe(37315.99);
+
+    expect(resultado.transactions[0]).toMatchObject({
+      transaction_date: "2026-11-01",
+      transaction_type: "credit",
+      amount: 12315.99,
+      extracted_spei_reference: "444024850",
+    });
+    expect(
+      resultado.transactions.some((t) => t.description.includes("FAC GASOL 424 Ref. 0027685026")),
+    ).toBe(true);
+    expect(resultado.transactions.some((t) => t.description.includes("Ref. 0058330013"))).toBe(
+      true,
+    );
+  });
 });

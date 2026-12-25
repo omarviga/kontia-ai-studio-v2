@@ -30,6 +30,3 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
-
-# Adjuntos y documentos reales: nunca al repo
-public/assets/aistudio/

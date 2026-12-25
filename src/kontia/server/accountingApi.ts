@@ -21,7 +21,7 @@ export function accountingApi(env:Record<string,string>){
   return {sb,user:auth.data.user,admin:createClient(url,env.SUPABASE_SERVICE_ROLE_KEY,{auth:{persistSession:false}})};
  };
  const downloads=(files:ArchivoContable[])=>files.map(f=>{
-  const bytes=zipSync({[f.nombre]:[strToU8(f.xml),{mtime:new Date(1980, 0, 1)}]},{level:6});
+  const bytes=zipSync({[f.nombre]:[strToU8(f.xml),{mtime:new Date('1980-01-01T00:00:00Z')}]},{level:6});
   return {nombre:f.nombre.replace(/\.xml$/,'.zip'),sha256:sha(bytes),base64:Buffer.from(bytes).toString('base64'),xml:f.xml};
  });
  router.get('/exportaciones/:id',async(req,res)=>{try{
