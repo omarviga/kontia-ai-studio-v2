@@ -137,8 +137,10 @@ declare
   used int;
   exclude_id uuid := coalesce(new.id, '00000000-0000-0000-0000-000000000000'::uuid);
 begin
-  if tg_table_name = 'memberships' and coalesce(new.status, 'active') <> 'active' then
-    return new;
+  if tg_table_name = 'memberships' then
+    if coalesce(new.status, 'active') <> 'active' then
+      return new;
+    end if;
   end if;
 
   perform pg_advisory_xact_lock(hashtextextended(new.organization_id::text, 0));
