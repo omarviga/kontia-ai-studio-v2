@@ -1,4 +1,5 @@
 import { getSupabase } from '@/kontia/lib/supabase';
+import { cargarMovimientosBancariosMxn } from './bankTransactionsMxn';
 import { generarUuid } from '@/kontia/lib/uuid';
 export interface PagoProgramado { id: string; cfdiDocumentId: string; amountCents: number; scheduledDate: string; status: string; invoiceUuid: string; invoiceName: string; }
 export interface PaymentRun { id: string; runNumber: number; scheduledDate: string; status: string; totalCents: number; createdAt: string; items: number; proposalId: string | null; proposalStatus: string | null; approvedAt: string | null; paidAt: string | null; }
@@ -99,9 +100,9 @@ export async function listarItemsPaymentRun(runId: string): Promise<ItemPaymentR
   return (data ?? []).map((i) => { const p = pagoMap.get(String(i.supplier_payment_id)); const d = docMap.get(String(p?.cfdi_document_id)); return { paymentId: String(i.supplier_payment_id), amountCents: Number(i.amount_cents), invoiceUuid: String(d?.uuid ?? ''), invoiceName: String(d?.issuer_name ?? ''), issuerRfc: String(d?.issuer_rfc ?? '') }; });
 }
 export async function listarBancosPago(organizationId: string, entity: string): Promise<BancoPago[]> {
-  const { data, error } = await getSupabase().from('bank_transactions').select('id,transaction_date,description,amount,bank_accounts!inner(currency)').eq('organization_id', organizationId).eq('legal_entity_id', entity).eq('transaction_type', 'debit').eq('bank_accounts.currency', 'MXN').eq('status', 'pending').order('transaction_date', { ascending: false }).limit(200);
+  const { data, error } = await cargarMovimientosBancariosMxn({ organizationId, legalEntityId: entity, transactionType: 'debit', status: 'pending', limit: 200 });
   if (error) throw new Error('Leyendo banco: ' + error.message);
-  return (data ?? []).map((b) => ({ id: String(b.id), transactionDate: String(b.transaction_date), description: String(b.description), amountCents: Math.round(Number(b.amount) * 100) }));
+  return data.map((b) => ({ id: String(b.id), transactionDate: String(b.transaction_date), description: String(b.description), amountCents: Math.round(Number(b.amount) * 100) }));
 }
 export function emparejarPagosBancos(items: ItemPaymentRun[], bancos: BancoPago[]): { matches: Record<string, string>; faltantes: ItemPaymentRun[] } {
   const usados = new Set<string>(); const matches: Record<string, string> = {}; const faltantes: ItemPaymentRun[] = [];

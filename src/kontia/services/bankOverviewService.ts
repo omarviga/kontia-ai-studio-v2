@@ -61,6 +61,52 @@ const fechaDe = (v: unknown): string => (v ? String(v).slice(0, 10) : '');
 const signo = (mov: MovimientoBanco): number =>
   String(mov.transaction_type).toLowerCase() === 'credit' ? Number(mov.amount) : -Number(mov.amount);
 
+export interface SaldoUnicoCuenta {
+  saldo: number;
+  saldoReportado: number;
+  flujoNeto: number;
+  ultimoBalanceAfter: number | null;
+  fechaCorte: string | null;
+  fuente: 'current_balance' | 'balance_after' | 'flujo_movs';
+}
+
+/**
+ * Fuente única de saldo bancario por cuenta (Dashboard, /cuentas, /conciliacion, flujo):
+ *   1) `current_balance` cuando es distinto de 0.
+ *   2) Último `bank_transactions.balance_after` del extracto (si existe).
+ *   3) `initial_balance` (si existe) + flujo neto Σ(abonos − cargos).
+ */
+export function resolverSaldoUnicoCuenta(
+  cuenta: Pick<CuentaBanco, 'id' | 'current_balance' | 'initial_balance'>,
+  movimientos: MovimientoBanco[]
+): SaldoUnicoCuenta {
+  const propios = movimientos.filter((m) => m.bank_account_id === cuenta.id);
+  const ordenadosConSaldo = propios
+    .filter((m) => m.balance_after !== null && m.balance_after !== undefined && Number.isFinite(Number(m.balance_after)))
+    .sort((a, b) =>
+      fechaDe(a.transaction_date) === fechaDe(b.transaction_date)
+        ? String(a.created_at ?? a.id).localeCompare(String(b.created_at ?? b.id))
+        : fechaDe(a.transaction_date).localeCompare(fechaDe(b.transaction_date))
+    );
+  const ultimoMov = ordenadosConSaldo.length > 0 ? ordenadosConSaldo.at(-1)! : null;
+  const ultimoBalanceAfter = ultimoMov ? r2(Number(ultimoMov.balance_after)) : null;
+  const fechaCorte = ultimoMov ? fechaDe(ultimoMov.transaction_date) : null;
+  const saldoInicial = Number(cuenta.initial_balance ?? 0);
+  const flujoNeto = r2(saldoInicial + propios.reduce((n, m) => n + signo(m), 0));
+  const saldoReportado = r2(Number(cuenta.current_balance ?? 0));
+
+  if (saldoReportado !== 0) {
+    return { saldo: saldoReportado, saldoReportado, flujoNeto, ultimoBalanceAfter, fechaCorte, fuente: 'current_balance' };
+  }
+  if (propios.length > 0 && ultimoBalanceAfter !== null) {
+    return { saldo: ultimoBalanceAfter, saldoReportado, flujoNeto, ultimoBalanceAfter, fechaCorte, fuente: 'balance_after' };
+  }
+  if (propios.length > 0) {
+    return { saldo: flujoNeto, saldoReportado, flujoNeto, ultimoBalanceAfter: null, fechaCorte: null, fuente: 'flujo_movs' };
+  }
+  return { saldo: 0, saldoReportado, flujoNeto: saldoInicial, ultimoBalanceAfter: null, fechaCorte: null, fuente: 'current_balance' };
+}
+
 export function resumenCuentas(
   cuentas: CuentaBanco[],
   movimientos: MovimientoBanco[]
@@ -68,41 +114,17 @@ export function resumenCuentas(
   return cuentas.map((cuenta) => {
     const propios = movimientos.filter((m) => m.bank_account_id === cuenta.id);
     const pendientes = propios.filter((m) => String(m.status).toLowerCase() === 'pending').length;
-    const ordenadosConSaldo = propios
-      .filter((m) => m.balance_after !== null && m.balance_after !== undefined && Number.isFinite(Number(m.balance_after)))
-      .sort((a, b) =>
-        fechaDe(a.transaction_date) === fechaDe(b.transaction_date)
-          ? String(a.created_at ?? a.id).localeCompare(String(b.created_at ?? b.id))
-          : fechaDe(a.transaction_date).localeCompare(fechaDe(b.transaction_date))
-      );
-    const ultimoBalanceAfter =
-      ordenadosConSaldo.length > 0
-        ? r2(Number(ordenadosConSaldo.at(-1)!.balance_after))
-        : null;
-    const saldoInicial = Number(cuenta.initial_balance ?? 0);
-    const saldoKontia = r2(saldoInicial + propios.reduce((n, m) => n + signo(m), 0));
-    const reportado = r2(Number(cuenta.current_balance ?? 0));
-    let saldoBanco = reportado;
-    let fuenteSaldo: 'current_balance' | 'balance_after' | 'flujo_movs' = 'current_balance';
-    if (reportado === 0 && propios.length > 0) {
-      if (ultimoBalanceAfter !== null) {
-        saldoBanco = ultimoBalanceAfter;
-        fuenteSaldo = 'balance_after';
-      } else {
-        saldoBanco = saldoKontia;
-        fuenteSaldo = 'flujo_movs';
-      }
-    }
+    const unico = resolverSaldoUnicoCuenta(cuenta, propios);
     return {
       id: cuenta.id,
       banco: String(cuenta.bank_name),
       cuenta: String(cuenta.account_number),
       movimientos: propios.length,
       pendientes,
-      saldoBanco,
-      saldoKontia,
-      diferencia: r2(saldoBanco - saldoKontia),
-      fuenteSaldo,
+      saldoBanco: unico.saldo,
+      saldoKontia: unico.flujoNeto,
+      diferencia: r2(unico.saldo - unico.flujoNeto),
+      fuenteSaldo: unico.fuente,
     };
   });
 }

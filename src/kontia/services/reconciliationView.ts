@@ -1,5 +1,6 @@
 // @ts-nocheck -- migrated KONTIA code, typed under its original looser tsconfig
 import type {BankTransaction,ReconciliationMatch,BankAccount,FiscalPeriod} from '../types/kontia';
+import { resolverSaldoUnicoCuenta } from './bankOverviewService';
 export type ReconciliationFilter='pending'|'all'|'high'|'exceptions'|'unmatched'|'transit'|'risk'|'reconciled';
 export function scopeReconciliation(transactions:BankTransaction[],account:BankAccount,period:FiscalPeriod){return transactions.filter(t=>t.organization_id===account.organization_id&&t.legal_entity_id===account.legal_entity_id&&t.bank_account_id===account.id&&t.transaction_date.slice(0,7)===`${period.fiscal_year}-${String(period.month).padStart(2,'0')}`);}
 export function reconciliationRisk(match?:ReconciliationMatch){return Boolean(match?.cfdi_links?.some(l=>l.cfdi?.is_69b_risk||l.cfdi?.rep_status==='pending'));}
@@ -12,10 +13,13 @@ export function filterReconciliation(transactions:BankTransaction[],matches:Reco
  }).sort((a,b)=>b.transaction_date.localeCompare(a.transaction_date)||a.id.localeCompare(b.id));
 }
 export function reconciliationBankBalance(account:BankAccount,transactions:BankTransaction[]){
- if(typeof account.current_balance==='number'&&Number.isFinite(account.current_balance))return {amount:account.current_balance,source:'Saldo registrado de la cuenta; sin corte verificado'};
- const rows=transactions.filter(t=>typeof t.balance_after==='number'&&Number.isFinite(t.balance_after)).sort((a,b)=>b.transaction_date.localeCompare(a.transaction_date));
- if(!rows.length)return {amount:null,source:'Sin saldo bancario disponible'};
- const latest=rows.filter(t=>t.transaction_date===rows[0].transaction_date);
- if(new Set(latest.map(t=>t.balance_after)).size>1)return {amount:null,source:'Varios saldos en la última fecha; revisar orden del extracto'};
- return {amount:rows[0].balance_after,source:`Saldo del extracto al ${rows[0].transaction_date}`};
+ const res=resolverSaldoUnicoCuenta(account,transactions);
+ if(res.fuente==='current_balance'){
+  if(res.saldoReportado!==0)return {amount:res.saldo,source:'Saldo registrado de la cuenta'};
+  return {amount:0,source:'Sin saldo bancario registrado'};
+ }
+ if(res.fuente==='balance_after'){
+  return {amount:res.saldo,source:`Último balance_after del extracto${res.fechaCorte?` (${res.fechaCorte})`:''}`};
+ }
+ return {amount:res.saldo,source:'Flujo neto de movimientos (sin saldo inicial en extracto)'};
 }

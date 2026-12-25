@@ -462,7 +462,7 @@ export function NominaPage() {
       <div className="mt-4 space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="font-label-xs text-on-surface-variant">
-            Flujo principal: importación masiva de recibos XML (CFDI tipo N).
+            Recibos emitidos y recibidos (CFDI tipo N)
           </p>
           <Link
             to="/facturas"

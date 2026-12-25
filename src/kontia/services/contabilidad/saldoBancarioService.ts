@@ -10,6 +10,7 @@
  * nunca se omiten en silencio. El extracto NO es fuente del flujo: es contraste.
  */
 import { getSupabase } from '@/kontia/lib/supabase';
+import { resolverSaldoUnicoCuenta, type MovimientoBanco } from '../bankOverviewService';
 
 const r2 = (n: number): number => Math.round(n * 100) / 100;
 
@@ -70,8 +71,29 @@ export async function obtenerSaldoBancarioConciliado(
   ]);
   if (errBancos) throw new Error(`Leyendo saldo bancario: ${errBancos.message}`);
   if (errLinks) throw new Error(`Leyendo correspondencia: ${errLinks.message}`);
+  const listaBancos = bancos ?? [];
+  const sinSaldoIds = listaBancos
+    .filter((b) => Number(b.current_balance ?? 0) === 0)
+    .map((b) => String(b.id));
+  let movs: MovimientoBanco[] = [];
+  if (sinSaldoIds.length > 0) {
+    const { data: txData } = await sb
+      .from('bank_transactions')
+      .select('id, bank_account_id, transaction_date, transaction_type, amount, balance_after, status, created_at')
+      .eq('legal_entity_id', legalEntityId)
+      .in('bank_account_id', sinSaldoIds)
+      .order('transaction_date', { ascending: false })
+      .limit(2000);
+    movs = (txData ?? []) as MovimientoBanco[];
+  }
   return calcularSaldoBancarioConciliado(
-    (bancos ?? []).map((b) => ({ id: String(b.id), currency: String(b.currency), currentBalance: Number(b.current_balance ?? 0) })),
+    listaBancos.map((b) => {
+      const unico = resolverSaldoUnicoCuenta(
+        { id: String(b.id), current_balance: Number(b.current_balance ?? 0) },
+        movs
+      );
+      return { id: String(b.id), currency: String(b.currency), currentBalance: unico.saldo };
+    }),
     (links ?? []).map((l) => ({ bankAccountId: String(l.bank_account_id), accountId: String(l.account_id) })),
     efectivoContable
   );

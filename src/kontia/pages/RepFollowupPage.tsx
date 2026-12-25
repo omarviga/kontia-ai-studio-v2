@@ -130,19 +130,76 @@ export function RepFollowupWorkspace({
       });
     },
   });
+  const repCountsQuery = useQuery({
+    queryKey: ["rep-complements-counts", org, entity],
+    staleTime: 30_000,
+    queryFn: async () => {
+      const sb = getSupabase();
+      const [compsRes, docsRes] = await Promise.all([
+        sb
+          .from("payment_complements")
+          .select("id, status, is_current, payment_collection_id")
+          .eq("organization_id", org)
+          .eq("legal_entity_id", entity),
+        sb
+          .from("payment_complement_documents")
+          .select("id", { count: "exact", head: true })
+          .eq("organization_id", org)
+          .eq("legal_entity_id", entity),
+      ]);
+      const vigentes = (compsRes.data ?? []).filter((r) => {
+        const st = String(r.status ?? "").toLowerCase();
+        return r.is_current !== false && st !== "superseded" && st !== "rejected";
+      });
+      const vinculados = vigentes.filter((r) => r.payment_collection_id !== null).length;
+      const sueltos = vigentes.filter((r) => r.payment_collection_id === null).length;
+      return {
+        vigentes: vigentes.length,
+        vinculados,
+        sueltos,
+        facturasCubiertas: typeof docsRes.count === "number" ? docsRes.count : 0,
+      };
+    },
+  });
   useRepRealtimeSync({
     organizationId: org,
     legalEntityId: entity,
     onUpdate: () => {
       void query.refetch();
       void standaloneRepQuery.refetch();
+      void repCountsQuery.refetch();
     },
   });
   const data = query.data;
   const standaloneRows = standaloneRepQuery.data ?? [];
   const standaloneCount = standaloneRows.length;
+  const repCounts = repCountsQuery.data;
   return (
     <section className="space-y-4">
+      {repCounts && (
+        <div
+          role="region"
+          aria-label="Resumen de complementos REP 2.0 en base de datos"
+          className="grid gap-3 md:grid-cols-4"
+        >
+          <div className="rounded-lg border border-outline-variant bg-surface-container-lowest p-3">
+            <p className="text-xs text-on-surface-variant">REP 2.0 vigentes (XML)</p>
+            <strong className="text-2xl tabular-nums">{repCounts.vigentes}</strong>
+          </div>
+          <div className="rounded-lg border border-outline-variant bg-surface-container-lowest p-3">
+            <p className="text-xs text-on-surface-variant">Documentos relacionados</p>
+            <strong className="text-2xl tabular-nums">{repCounts.facturasCubiertas}</strong>
+          </div>
+          <div className="rounded-lg border border-outline-variant bg-surface-container-lowest p-3">
+            <p className="text-xs text-on-surface-variant">Vinculados a cobro</p>
+            <strong className="text-2xl tabular-nums">{repCounts.vinculados}</strong>
+          </div>
+          <div className="rounded-lg border border-outline-variant bg-surface-container-lowest p-3">
+            <p className="text-xs text-on-surface-variant">Importados sin cobro</p>
+            <strong className="text-2xl tabular-nums">{repCounts.sueltos}</strong>
+          </div>
+        </div>
+      )}
       {standaloneCount > 0 && (
         <div
           role="region"

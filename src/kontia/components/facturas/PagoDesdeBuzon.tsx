@@ -14,6 +14,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Loader2, Wallet, AlertTriangle, Check } from 'lucide-react';
 import { Button } from '@/kontia/components/ui/button';
 import { getSupabase } from '@/kontia/lib/supabase';
+import { cargarMovimientosBancariosMxn } from '@/kontia/services/bankTransactionsMxn';
 import { generarUuid } from '@/kontia/lib/uuid';
 import { requestDeadline } from '@/kontia/services/requestDeadline';
 import { useAuth } from '@/kontia/contexts/AuthContext';
@@ -71,12 +72,13 @@ export function PagoDesdeBuzon({
         const sb = getSupabase();
         const [bancosRes, cuentasRes, carteraRes] = await requestDeadline(
           () => Promise.all([
-            sb.from('bank_transactions')
-              .select('id,transaction_date,description,amount,bank_accounts!inner(currency)')
-              .eq('organization_id', organizationId).eq('legal_entity_id', legalEntityId)
-              .eq('transaction_type', 'credit').eq('status', 'pending')
-              .eq('bank_accounts.currency', 'MXN')
-              .order('transaction_date', { ascending: false }).limit(200),
+            cargarMovimientosBancariosMxn({
+              organizationId,
+              legalEntityId,
+              transactionType: 'credit',
+              status: 'pending',
+              limit: 200,
+            }),
             sb.from('chart_of_accounts')
               .select('id,code:account_code,name:account_name,account_type')
               .eq('organization_id', organizationId).eq('legal_entity_id', legalEntityId)

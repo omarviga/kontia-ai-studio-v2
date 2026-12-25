@@ -21,7 +21,9 @@
  * atribución (finiquito, ajuste, periodo distinto) es del contador.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useAuth } from '@/kontia/contexts/AuthContext';
+import { getSupabase } from '@/kontia/lib/supabase';
 import { cargarEmpresasYActiva } from '@/kontia/hooks/useActiveEntity';
 import {
   cruzarPolizaConNomina,
@@ -66,6 +68,7 @@ export function PolizasPage() {
   const [cruce, setCruce] = useState<CruceNominaPoliza | null>(null);
   const [importando, setImportando] = useState(false);
   const [contabilizando, setContabilizando] = useState<string | null>(null);
+  const [totalCuentasCatalogo, setTotalCuentasCatalogo] = useState<number | null>(null);
 
   const orgActiva = activeOrganization?.id ?? null;
 
@@ -82,6 +85,15 @@ export function PolizasPage() {
       setLegalEntityId(entidad);
       setOrgId(orgActiva);
       setPolizas(entidad ? await listarPolizas(entidad) : []);
+      if (entidad) {
+        const { count } = await getSupabase()
+          .from('chart_of_accounts')
+          .select('id', { count: 'exact', head: true })
+          .eq('legal_entity_id', entidad);
+        setTotalCuentasCatalogo(typeof count === 'number' ? count : 0);
+      } else {
+        setTotalCuentasCatalogo(null);
+      }
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -230,6 +242,18 @@ export function PolizasPage() {
       {aviso && (
         <div className="mt-4 p-space-sm rounded-lg bg-emerald-500/10 border-l-2 border-emerald-600">
           <p className="font-label-xs text-emerald-800">{aviso}</p>
+        </div>
+      )}
+
+      {totalCuentasCatalogo !== null && (
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-outline-variant bg-surface-container-low px-3 py-2 font-label-xs">
+          <span>
+            Catálogo contable de la entidad activa:{' '}
+            <strong className="tabular-nums">{totalCuentasCatalogo}</strong> cuenta(s).
+          </span>
+          <Link to="/contabilidad/catalogo" className="font-semibold text-primary underline">
+            {totalCuentasCatalogo === 0 ? 'Cargar catálogo SAT (Anexo 24)' : 'Administrar catálogo'}
+          </Link>
         </div>
       )}
 

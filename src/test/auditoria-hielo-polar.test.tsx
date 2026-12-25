@@ -5,6 +5,12 @@ import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import { SatSetupForm } from "@/kontia/pages/SatSetupPage";
 import { resumenCuentas } from "@/kontia/services/bankOverviewService";
+import { reconciliationBankBalance } from "@/kontia/services/reconciliationView";
+import {
+  SAT_CATALOGO_ANEXO24,
+  SAT_CATALOGO_MAP,
+  SAT_CATALOGO_POSTABLES,
+} from "@/kontia/data/satCatalogoAnexo24";
 import { parsearNomina12 } from "@/kontia/services/nomina/parserNomina12";
 import type { SatSetupStatus } from "@/kontia/services/satOnboarding";
 
@@ -197,5 +203,78 @@ describe("Auditoría Hielo Polar — regresiones clave", () => {
     );
     expect(contabSrc).toContain("cuentasRes.error");
     expect(contabSrc).toContain("No se pudo consultar el catálogo de cuentas");
+  });
+
+  it("reconciliationBankBalance unifica el saldo con balance_after cuando current_balance=0", () => {
+    const res = reconciliationBankBalance(
+      {
+        id: "b1",
+        organization_id: "org1",
+        legal_entity_id: "le1",
+        bank_name: "BBVA",
+        account_number: "1234",
+        clabe: "012345678901234567",
+        currency: "MXN",
+        current_balance: 0,
+        initial_balance: 0,
+      },
+      [
+        {
+          id: "m1",
+          organization_id: "org1",
+          legal_entity_id: "le1",
+          bank_account_id: "b1",
+          import_id: "imp1",
+          transaction_date: "2026-11-01",
+          transaction_type: "credit",
+          amount: 1000,
+          balance_after: 1108993.48,
+          description: "Deposito",
+          normalized_description: "deposito",
+          content_hash: "h1",
+          raw_data: {},
+          status: "pending",
+          created_at: "2026-11-01T10:00:00Z",
+        },
+        {
+          id: "m2",
+          organization_id: "org1",
+          legal_entity_id: "le1",
+          bank_account_id: "b1",
+          import_id: "imp1",
+          transaction_date: "2026-11-02",
+          transaction_type: "debit",
+          amount: 9993.48,
+          balance_after: 1100000,
+          description: "Pago",
+          normalized_description: "pago",
+          content_hash: "h2",
+          raw_data: {},
+          status: "pending",
+          created_at: "2026-11-02T10:00:00Z",
+        },
+      ],
+    );
+    expect(res.amount).toBe(1100000);
+    expect(res.source).toContain("balance_after");
+  });
+
+  it("integra el catálogo SAT Anexo 24 adjunto (1,079 cuentas) limpio en UTF-8 y elimina embeds bank_accounts!inner", () => {
+    expect(SAT_CATALOGO_ANEXO24.length).toBe(1079);
+    expect(SAT_CATALOGO_POSTABLES.length).toBe(928);
+    expect(SAT_CATALOGO_MAP.get("102.01")?.name).toBe("Bancos nacionales");
+    expect(SAT_CATALOGO_MAP.get("601.49")?.name).toBe("Viáticos y gastos de viaje");
+    expect(SAT_CATALOGO_MAP.get("216.01")?.name).toBe(
+      "Impuestos retenidos de ISR por sueldos y salarios",
+    );
+    expect(SAT_CATALOGO_MAP.get("171.03")?.name).toContain("montacargas y remolques");
+    expect(SAT_CATALOGO_ANEXO24.some((c) => /[\u0600-\u06FF\uFFFD]/.test(c.name))).toBe(false);
+
+    const carteraSrc = readFileSync(
+      resolve(process.cwd(), "src/kontia/pages/CarteraPage.tsx"),
+      "utf8",
+    );
+    expect(carteraSrc).not.toContain("bank_accounts!inner");
+    expect(carteraSrc).toContain("cargarMovimientosBancariosMxn");
   });
 });

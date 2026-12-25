@@ -28,6 +28,7 @@ import { ErrorAmigable } from '@/kontia/components/ui/error-amigable';
 import { errorParaUsuario, registrarError } from '@/kontia/lib/erroresUsuario';
 import { Badge } from '@/kontia/components/ui/badge';
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/kontia/components/ui/table';
+import { SAT_CATALOGO_MAP, SAT_CATALOGO_POSTABLES } from '@/kontia/data/satCatalogoAnexo24';
 
 interface Cuenta {
   id: string;
@@ -97,9 +98,32 @@ export default function CatalogoCuentasPage() {
           .order('account_code').limit(5000),
         sb.from('sat_account_groups').select('code,name,level').eq('is_postable', true).order('code').limit(2000),
       ]);
-      if (cuentasRes.error) throw new Error(cuentasRes.error.message);
-      setCuentas((cuentasRes.data ?? []) as Cuenta[]);
-      setGrupos((gruposRes.data ?? []) as GrupoSat[]);
+      let cuentasData = cuentasRes.data as Array<Partial<Cuenta>> | null;
+      if (cuentasRes.error) {
+        if (/column .*is_active.* does not exist|schema cache/i.test(cuentasRes.error.message)) {
+          const retry = await sb.from('chart_of_accounts')
+            .select('id,account_code,account_name,account_type,sat_grouping_code,parent_account_id')
+            .eq('organization_id', org).eq('legal_entity_id', ent)
+            .order('account_code').limit(5000);
+          if (retry.error) throw new Error(retry.error.message);
+          cuentasData = (retry.data ?? []).map((c) => ({ ...c, is_active: true }));
+        } else {
+          throw new Error(cuentasRes.error.message);
+        }
+      }
+      setCuentas((cuentasData ?? []).map((c) => ({ ...(c as Cuenta), is_active: c.is_active !== false })));
+      const dbGrupos = (gruposRes.data ?? []) as GrupoSat[];
+      if (dbGrupos.length > 0) {
+        setGrupos(
+          dbGrupos.map((g) => {
+            const oficial = SAT_CATALOGO_MAP.get(g.code);
+            const esPlaceholder = !g.name || g.name.trim() === g.code.trim();
+            return esPlaceholder && oficial ? { ...g, name: oficial.name } : g;
+          }),
+        );
+      } else {
+        setGrupos(SAT_CATALOGO_POSTABLES.map((g) => ({ code: g.code, name: g.name, level: g.level })));
+      }
     } catch (e) {
       // El detalle técnico (p. ej. «column … does not exist») solo va al registro;
       // el usuario ve «No se pudo cargar el catálogo de cuentas» + Reintentar.
@@ -252,6 +276,65 @@ export default function CatalogoCuentasPage() {
     }
   }
 
+  async function cargarCatalogoSat() {
+    if (!org || !ent) return;
+    setGuardando(true); setError(''); setAviso('');
+    try {
+      const sb = getSupabase();
+      const existentes = new Set(cuentas.map((c) => c.account_code));
+      const faltantes = SAT_CATALOGO_POSTABLES.filter((c) => !existentes.has(c.code));
+      if (faltantes.length === 0) {
+        setAviso(`El catálogo SAT Anexo 24 ya está completo (${cuentas.length} cuentas registradas).`);
+        return;
+      }
+      const rpcRes = await sb.rpc('cargar_catalogo_sat_entidad', {
+        p_organization_id: org,
+        p_legal_entity_id: ent,
+        p_solo_postables: true,
+      });
+      if (!rpcRes.error && rpcRes.data) {
+        const res = rpcRes.data as { insertadas?: number; total_entidad?: number };
+        setAviso(`Catálogo SAT cargado: ${res.insertadas ?? 0} cuenta(s) nuevas (${res.total_entidad ?? cuentas.length} en total).`);
+        await cargar();
+        return;
+      }
+      // Respaldo cliente en lotes (si el RPC seed_sat_catalogo_anexo24.sql aún no se ejecuta en prod).
+      let insertadas = 0;
+      const chunkSize = 200;
+      for (let i = 0; i < faltantes.length; i += chunkSize) {
+        const slice = faltantes.slice(i, i + chunkSize).map((c) => ({
+          organization_id: org,
+          legal_entity_id: ent,
+          account_code: c.code,
+          account_name: c.name,
+          account_type: c.accountType,
+          sat_grouping_code: c.code,
+          is_active: true,
+        }));
+        const ins = await sb.from('chart_of_accounts').insert(slice);
+        if (ins.error) {
+          if (/column .*is_active.* does not exist/i.test(ins.error.message)) {
+            const retry = await sb.from('chart_of_accounts').insert(
+              slice.map(({ is_active: _omit, ...rest }) => rest),
+            );
+            if (retry.error) throw new Error(retry.error.message);
+          } else {
+            throw new Error(ins.error.message);
+          }
+        }
+        insertadas += slice.length;
+      }
+      setAviso(`Catálogo SAT Anexo 24 cargado: ${insertadas} cuenta(s) nuevas sin duplicar existentes.`);
+      await cargar();
+    } catch (e) {
+      const amigable = errorParaUsuario(e, 'No se pudo cargar el catálogo SAT Anexo 24.');
+      registrarError('catalogo/cargar-sat', amigable.tecnico);
+      setError(amigable.mensaje);
+    } finally {
+      setGuardando(false);
+    }
+  }
+
   return (
     <Page>
       <PageHeader
@@ -259,6 +342,9 @@ export default function CatalogoCuentasPage() {
         title="Catálogo de cuentas"
         description={`${activeLegalEntity?.legal_name ?? 'Empresa'} · ${cuentas.length} cuentas · cada cuenta lleva su código agrupador SAT (Anexo 24).`}
         actions={<>
+          <Button variant="secondary" disabled={!puedeEditar || !ent || guardando} onClick={() => void cargarCatalogoSat()}>
+            {guardando ? 'Cargando…' : `Cargar catálogo SAT (${SAT_CATALOGO_POSTABLES.length})`}
+          </Button>
           <Button variant="secondary" onClick={() => void abrirCopiar()}>Copiar de otra empresa</Button>
           <Button variant="primary" disabled={!puedeEditar || !ent} onClick={abrirAlta}>Nueva cuenta</Button>
         </>}

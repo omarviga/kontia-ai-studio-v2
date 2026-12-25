@@ -1,6 +1,7 @@
 import {InvoiceSummaryScope,InvoiceOption,InvoiceIdentity} from './facturas/InvoiceIdentity';
 import {useEffect,useState} from 'react';
 import {getSupabase} from '../lib/supabase';
+import {cargarMovimientosBancariosMxn} from '../services/bankTransactionsMxn';
 const cls='min-w-0 max-w-full rounded-lg border border-outline-variant p-2';
 const keys:Record<string,string>={cfdi_issued:'CFDI emitido',cfdi_received:'CFDI recibido',credit_issued:'Nota de crédito emitida',credit_received:'Nota de crédito recibida',collection:'Cobro confirmado',bank_credit:'Ingreso bancario',bank_debit:'Egreso bancario'};
 interface Regla{id:string;rule_key:string;version:number;lines:Array<{account_id:string;side:string;component:string}>}
@@ -17,7 +18,7 @@ export function ReglasContablesPanel({entityId,rfc,accounts,canManage,onProposed
    q=q.eq(selected.rule_key.endsWith('issued')?'issuer_rfc':'receiver_rfc',rfc);result=await q.order('issue_date',{ascending:false}).order('id').range(page*50,page*50+49);
    if(result.error)throw result.error;if(live)setSources(result.data.map(d=>({id:d.id,label:`${d.issue_date.slice(0,10)} · ${d.uuid} · ${d.total_amount} MXN`})));
   }else if(selected.rule_key==='collection'){result=await sb.from('payment_collections').select('id,collection_number,customer_name,amount_cents').eq('legal_entity_id',entityId).eq('application_status','confirmed').eq('currency','MXN').order('created_at',{ascending:false}).order('id').range(page*50,page*50+49);if(result.error)throw result.error;if(live)setSources(result.data.map(d=>({id:d.id,label:`${d.collection_number} · ${d.customer_name} · ${(Number(d.amount_cents)/100).toFixed(2)} MXN`})));
-  }else{result=await sb.from('bank_transactions').select('id,transaction_date,description,amount,bank_accounts!inner(currency)').eq('legal_entity_id',entityId).eq('bank_accounts.currency','MXN').eq('transaction_type',selected.rule_key==='bank_credit'?'credit':'debit').order('transaction_date',{ascending:false}).order('id').range(page*50,page*50+49);if(result.error)throw result.error;if(live)setSources(result.data.map(d=>({id:d.id,label:`${d.transaction_date} · ${d.description??''} · ${d.amount} MXN`})));
+  }else{result=await cargarMovimientosBancariosMxn({legalEntityId:entityId,transactionType:selected.rule_key==='bank_credit'?'credit':'debit',limit:50,offset:page*50});if(result.error)throw new Error(result.error.message);if(live)setSources(result.data.map(d=>({id:d.id,label:`${d.transaction_date} · ${d.description??''} · ${d.amount} MXN`})));
   }
  }catch(e){if(live)setError((e as Error).message);}})();return()=>{live=false;};},[entityId,rfc,rule,reglas,page]);
  async function save(){setBusy(true);setError('');try{const r=await getSupabase().rpc('save_accounting_rule',{p_entity:entityId,p_key:key,p_lines:lines});if(r.error)throw r.error;setNotice('Nueva versión de regla guardada. Las propuestas anteriores conservan su versión.');setReload(n=>n+1);}catch(e){setError((e as Error).message);}finally{setBusy(false);}}

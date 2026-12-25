@@ -4,6 +4,7 @@ import {useEffect,useRef,useState} from 'react';
 import {Link} from 'react-router-dom';
 import {useAuth} from '../contexts/AuthContext';
 import {getSupabase} from '../lib/supabase';
+import {cargarMovimientosBancariosMxn} from '../services/bankTransactionsMxn';
 import { generarUuid } from '../lib/uuid';
 import {InvoiceIdentity,InvoiceOption,InvoiceSummaryScope} from '../components/facturas/InvoiceIdentity';
 import {pueBankMatches,pueInvoiceAvailable} from '../services/pueReceiptView';
@@ -32,7 +33,7 @@ export default function CobrosPuePage(){
  useEffect(()=>{let live=true;setInvoice('');setBank('');setBankAccount('');setCustomerAccount('');setInvoices([]);setBanks([]);setAccounts([]);setReceipts([]);setProposals([]);setVatEvidence([]);key.current=generarUuid();if(!org||!entity)return;setLoading(true);setError('');
  void(async()=>{try{const sb=getSupabase();const results=await requestDeadline(()=>Promise.all([
  sb.from('cfdi_documents').select('id,uuid,receiver_name,issue_date,total_amount,sat_status').eq('organization_id',org).eq('legal_entity_id',entity).eq('issuer_rfc',entities.find(e=>e.id===entity)?.rfc??'').eq('cfdi_type','I').eq('payment_method','PUE').eq('currency','MXN').order('issue_date',{ascending:false}).limit(500),
- sb.from('bank_transactions').select('id,transaction_date,description,amount,bank_accounts!inner(currency)').eq('organization_id',org).eq('legal_entity_id',entity).eq('transaction_type','credit').eq('status','pending').eq('bank_accounts.currency','MXN').order('transaction_date',{ascending:false}).limit(500),
+ cargarMovimientosBancariosMxn({organizationId:org,legalEntityId:entity,transactionType:'credit',status:'pending',limit:500}),
  sb.from('chart_of_accounts').select('id,code:account_code,name:account_name,account_type').eq('organization_id',org).eq('legal_entity_id',entity).eq('is_active',true).in('account_type',['asset','liability']).order('account_code').limit(500),
  sb.from('payment_collections').select('id,collection_number,customer_name,amount_cents,collection_date,application_status').eq('organization_id',org).eq('legal_entity_id',entity).eq('collection_kind','PUE').order('created_at',{ascending:false}).limit(100),
  sb.from('accounting_proposals').select('id,source_key,status,lines').eq('organization_id',org).eq('legal_entity_id',entity).or('source_key.like.collection:%,source_key.like.pue-vat:%').order('created_at',{ascending:false}).limit(500),

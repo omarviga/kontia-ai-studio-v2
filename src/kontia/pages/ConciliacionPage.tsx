@@ -68,7 +68,11 @@ export function ConciliacionPage() {
   const periodEntriesBorrador=periodEntries.filter(e=>e.status==='draft').length;
   const conciliados=scopedTransactions.filter(t=>t.status==='reconciled').length;
   const pendientes=scopedTransactions.length-conciliados;
-  const bank=s.cuentaActiva?reconciliationBankBalance(s.cuentaActiva,scopedTransactions):null;
+  const allAccountTransactions = useMemo(
+    () => (s.cuentaActiva ? s.transactions.filter(t => t.bank_account_id === s.cuentaActiva.id) : []),
+    [s.cuentaActiva, s.transactions],
+  );
+  const bank=s.cuentaActiva?reconciliationBankBalance(s.cuentaActiva,allAccountTransactions):null;
   const saldoBanco=bank?.amount;
   // Puede haber varias sesiones para la misma cuenta y período (una por corrida del motor).
   // Tomar la más reciente por created_at; sin ordenar, el saldo cambiaba entre recargas.
@@ -340,7 +344,7 @@ export function ConciliacionPage() {
               { Icon: ArrowLeftRight, title: 'Movimientos', value: String(scopedTransactions.length), note: `${s.fiscalPeriod.fiscal_year} · Mes ${s.fiscalPeriod.month}`, filter: 'all' as ReconciliationFilter },
               { Icon: CheckCircle2, title: 'Conciliados', value: String(conciliados), note: 'Estado registrado en KONTIA', filter: 'reconciled' as ReconciliationFilter },
               { Icon: Clock3, title: 'Por revisar', value: String(pendientes), note: 'Incluye partidas en tránsito', filter: 'pending' as ReconciliationFilter },
-              { Icon: Wallet, title: 'Saldo de referencia', value: typeof saldoBanco === 'number' ? saldoBanco.toLocaleString('es-MX', { style: 'currency', currency: s.cuentaActiva.currency }) : '—', note: s.cuentaActiva.currency },
+              { Icon: Wallet, title: 'Saldo de referencia', value: typeof saldoBanco === 'number' ? saldoBanco.toLocaleString('es-MX', { style: 'currency', currency: s.cuentaActiva.currency }) : '—', note: bank?.source ? `${s.cuentaActiva.currency} · ${bank.source}` : s.cuentaActiva.currency },
               {
                 Icon:
                   estadoVinculo === 'sin_vinculo'
