@@ -22,6 +22,7 @@
  * equivocada: no se sube a ciegas.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useAuth } from '@/kontia/contexts/AuthContext';
 import { cargarEmpresasYActiva } from '@/kontia/hooks/useActiveEntity';
 import { NominaTabs } from '../components/nomina/NominaTabs';
@@ -458,17 +459,42 @@ export function NominaPage() {
         <NominaTabs />
       </div>
 
-      <section aria-label="Integración de nómina con Chekdor" className="mt-4 rounded-xl border border-outline-variant bg-surface-container-low p-space-md">
-        <h2 className="font-label-md font-semibold">Integración por archivos con Chekdor</h2>
+      <section aria-label="Importación principal de recibos XML tipo N" className="mt-4 rounded-xl border border-outline-variant bg-surface-container-lowest p-space-md shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="font-label-md font-semibold flex items-center gap-2">
+              <span className="inline-block size-2 rounded-full bg-emerald-500" />
+              Importación masiva de recibos XML (CFDI tipo N)
+            </h2>
+            <p className="mt-1 font-body-sm text-on-surface-variant max-w-3xl">
+              Flujo principal y predeterminado: sube ZIP o múltiples XML de nómina (hasta 500), con
+              detección estricta de duplicados por UUID y huella, desglose por periodo y conciliación bancaria.
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <Link
+              to="/facturas"
+              className="rounded-lg border border-outline-variant px-3 py-1.5 font-label-xs font-semibold text-on-surface hover:bg-surface-container-high"
+            >
+              Bandeja y descarga SAT
+            </Link>
+          </div>
+        </div>
+        <div className="mt-4">
+          <NominaXmlImportPanel
+            organizationId={orgId}
+            legalEntityId={legalEntityId}
+            empresaRfc={empresaRfc}
+            userId={user?.id ?? null}
+            onImportado={() => void cargar()}
+          />
+        </div>
+      </section>
+
+      <section aria-label="Chekdor y dispersión bancaria secundaria" className="mt-4 rounded-xl border border-outline-variant bg-surface-container-low p-space-md">
+        <h2 className="font-label-md font-semibold">Flujo secundario: Chekdor y dispersión bancaria</h2>
         <p className="mt-1 font-body-sm text-on-surface-variant">
-          Chekdor calcula la nómina y genera la dispersión. Importa aquí ese archivo para
-          validar el detalle por trabajador y conciliarlo con los cargos del banco.
-          También puedes cargar el export de nómina de 20 campos o un CSV/TSV con encabezados.
-        </p>
-        <p className="mt-2 font-label-xs text-on-surface-variant">
-          Flujo disponible: importar → revisar vista previa → confirmar → conciliar.
-          El cálculo y la asistencia se gestionan en Chekdor. La integración fiscal por CFDI
-          de nómina está pendiente; esta pantalla trabaja con dispersiones y evidencia bancaria.
+          Chekdor y layouts auxiliares de dispersión bancaria como apoyo secundario para control de asistencia y pagos.
         </p>
       </section>
 
