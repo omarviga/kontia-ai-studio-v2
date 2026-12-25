@@ -244,7 +244,12 @@ export function DashboardPage() {
     {
       label: 'Saldo en bancos (bruto)',
       value: dinero(pulso.bancos.saldo),
-      contexto: `${pulso.bancos.cuentas} cuenta(s) · suma bruta, sin conciliar por moneda/correspondencia`,
+      contexto:
+        pulso.bancos.saldo_fuente === 'balance_after'
+          ? `${pulso.bancos.cuentas} cuenta(s) · según último balance_after del extracto`
+          : pulso.bancos.saldo_fuente === 'flujo_movs'
+            ? `${pulso.bancos.cuentas} cuenta(s) · flujo neto de movimientos`
+            : `${pulso.bancos.cuentas} cuenta(s) · suma bruta, sin conciliar por moneda/correspondencia`,
       status: pulso.bancos.saldo > 0 ? ('up' as const) : ('neutral' as const),
     },
     {

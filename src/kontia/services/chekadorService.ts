@@ -17,7 +17,16 @@ async function invocar<T>(organizationId: string, action: Accion, payload: Recor
   const { data, error } = await getSupabase().functions.invoke('chekador-api', {
     body: { organization_id: organizationId, action, ...payload },
   });
-  if (error) throw new Error(error.message);
+  if (error) {
+    const raw = String(error.message ?? '');
+    if (/failed to send a request|non-2xx|404|not found/i.test(raw)) {
+      throw new Error(
+        `El servicio externo de Chekador (Edge Function "chekador-api") no está desplegado o no respondió en Supabase (${raw}). ` +
+        'La importación de recibos XML tipo N en /nomina funciona de forma independiente.'
+      );
+    }
+    throw new Error(raw || 'No se pudo conectar con la Edge Function chekador-api.');
+  }
   if (data && typeof data === 'object' && 'error' in data) {
     throw new Error(String((data as { error?: { message?: string } }).error?.message ?? 'Chekador rechazó la solicitud.'));
   }

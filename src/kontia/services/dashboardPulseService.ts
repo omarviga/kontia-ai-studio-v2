@@ -48,7 +48,13 @@ export interface EventoPulso {
 }
 
 export interface PulsoNegocio {
-  bancos: { saldo: number; cuentas: number };
+  bancos: {
+    saldo: number;
+    cuentas: number;
+    saldo_reportado?: number;
+    flujo_neto_movs?: number;
+    saldo_fuente?: 'current_balance' | 'balance_after' | 'flujo_movs';
+  };
   cxc: { total: number; facturas: number; vencidas: number; monto_vencido: number };
   cxp: { total: number; facturas: number };
   resultado: {

@@ -459,40 +459,29 @@ export function NominaPage() {
         <NominaTabs />
       </div>
 
-      <section aria-label="Importación principal de recibos XML tipo N" className="mt-4 rounded-xl border border-outline-variant bg-surface-container-lowest p-space-md shadow-xs">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="font-label-md font-semibold flex items-center gap-2">
-              <span className="inline-block size-2 rounded-full bg-emerald-500" />
-              Importación masiva de recibos XML (CFDI tipo N)
-            </h2>
-            <p className="mt-1 font-body-sm text-on-surface-variant max-w-3xl">
-              Flujo principal y predeterminado: sube ZIP o múltiples XML de nómina (hasta 500), con
-              detección estricta de duplicados por UUID y huella, desglose por periodo y conciliación bancaria.
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            <Link
-              to="/facturas"
-              className="rounded-lg border border-outline-variant px-3 py-1.5 font-label-xs font-semibold text-on-surface hover:bg-surface-container-high"
-            >
-              Bandeja y descarga SAT
-            </Link>
-          </div>
+      <div className="mt-4 space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="font-label-xs text-on-surface-variant">
+            Flujo principal: importación masiva de recibos XML (CFDI tipo N).
+          </p>
+          <Link
+            to="/facturas"
+            className="rounded-lg border border-outline-variant px-3 py-1.5 font-label-xs font-semibold text-on-surface hover:bg-surface-container-high"
+          >
+            Bandeja y descarga SAT
+          </Link>
         </div>
-        <div className="mt-4">
-          <NominaXmlImportPanel
-            organizationId={orgId}
-            legalEntityId={legalEntityId}
-            empresaRfc={empresaRfc}
-            userId={user?.id ?? null}
-            onImportado={() => {
-              setXmlImportVersion((v) => v + 1);
-              void cargar();
-            }}
-          />
-        </div>
-      </section>
+        <NominaXmlImportPanel
+          organizationId={orgId}
+          legalEntityId={legalEntityId}
+          empresaRfc={empresaRfc}
+          userId={user?.id ?? null}
+          onImportado={() => {
+            setXmlImportVersion((v) => v + 1);
+            void cargar();
+          }}
+        />
+      </div>
 
       <section aria-label="Chekador y dispersión bancaria secundaria" className="mt-4 rounded-xl border border-outline-variant bg-surface-container-low p-space-md">
         <h2 className="font-label-md font-semibold">Flujo secundario: Chekador y dispersión bancaria</h2>

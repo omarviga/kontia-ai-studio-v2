@@ -112,19 +112,22 @@ export function RepFollowupWorkspace({
     },
   });
   const standaloneRepQuery = useQuery({
-    queryKey: ["rep-standalone-count", org, entity],
+    queryKey: ["rep-standalone-rows", org, entity],
     staleTime: 30_000,
     queryFn: async () => {
-      const { count, error } = await getSupabase()
+      const { data: rows, error } = await getSupabase()
         .from("payment_complements")
-        .select("id", { count: "exact", head: true })
+        .select("id, uuid, payment_date, status, is_current")
         .eq("organization_id", org)
         .eq("legal_entity_id", entity)
         .is("payment_collection_id", null)
-        .neq("is_current", false)
-        .not("status", "in", "(superseded,rejected)");
-      if (error) return 0;
-      return count ?? 0;
+        .order("payment_date", { ascending: false })
+        .limit(50);
+      if (error) return [] as Array<{ id: string; uuid: string | null; payment_date: string | null; status: string | null }>;
+      return (rows ?? []).filter((r) => {
+        const st = String(r.status ?? "").toLowerCase();
+        return r.is_current !== false && st !== "superseded" && st !== "rejected";
+      });
     },
   });
   useRepRealtimeSync({
@@ -136,21 +139,45 @@ export function RepFollowupWorkspace({
     },
   });
   const data = query.data;
-  const standaloneCount = standaloneRepQuery.data ?? 0;
+  const standaloneRows = standaloneRepQuery.data ?? [];
+  const standaloneCount = standaloneRows.length;
   return (
     <section className="space-y-4">
       {standaloneCount > 0 && (
         <div
-          role="note"
-          className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900"
+          role="region"
+          aria-label="Complementos REP 2.0 importados sin cobro vinculado"
+          className="rounded-lg border border-amber-300 bg-amber-50/70 p-3 space-y-2 text-sm text-amber-950"
         >
-          Hay <strong className="tabular-nums">{standaloneCount}</strong> complemento(s) REP 2.0
-          importado(s) sin cobro asociado en <code>payment_collections</code>. Por eso esta cola de
-          seguimiento muestra menos registros que el Monitor; consúltalos en la pestaña{' '}
-          <a href="/rep?tab=monitor" className="font-semibold underline">
-            Facturas sin REP (Monitor)
-          </a>
-          .
+          <p>
+            Se encontraron <strong className="tabular-nums">{standaloneCount}</strong> complemento(s)
+            REP 2.0 vigente(s) importado(s) sin registro previo en <code>payment_collections</code>.
+            Se muestran aquí para conciliar contra la pestaña{' '}
+            <a href="/rep?tab=monitor" className="font-semibold underline">
+              Facturas sin REP (Monitor)
+            </a>
+            .
+          </p>
+          <div className="overflow-x-auto rounded border border-amber-200 bg-white">
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-amber-200 bg-amber-100/60 text-amber-900">
+                <tr>
+                  <th className="px-3 py-1.5">UUID REP</th>
+                  <th className="px-3 py-1.5">Fecha de pago</th>
+                  <th className="px-3 py-1.5">Estado</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-amber-100">
+                {standaloneRows.map((rep) => (
+                  <tr key={rep.id}>
+                    <td className="px-3 py-1.5 font-mono">{rep.uuid ?? rep.id}</td>
+                    <td className="px-3 py-1.5 tabular-nums">{String(rep.payment_date ?? '—').slice(0, 10)}</td>
+                    <td className="px-3 py-1.5">{rep.status ?? 'importado'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
       <form

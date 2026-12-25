@@ -4,6 +4,7 @@ import { render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import { SatSetupForm } from "@/kontia/pages/SatSetupPage";
+import { resumenCuentas } from "@/kontia/services/bankOverviewService";
 import { parsearNomina12 } from "@/kontia/services/nomina/parserNomina12";
 import type { SatSetupStatus } from "@/kontia/services/satOnboarding";
 
@@ -134,5 +135,67 @@ describe("Auditoría Hielo Polar — regresiones clave", () => {
     expect(src).not.toContain('to="/polizas"');
     expect(src).not.toContain('to="/contabilidad/paquete-mensual"');
     expect(src).toContain('to="/contabilidad/cierre?tab=paquete"');
+  });
+
+  it("resumenCuentas usa último balance_after cuando current_balance es 0 en vez del flujo neto", () => {
+    const res = resumenCuentas(
+      [
+        {
+          id: "b1",
+          bank_name: "BBVA",
+          account_number: "0123",
+          clabe: "012345678901234567",
+          currency: "MXN",
+          current_balance: 0,
+        },
+      ],
+      [
+        {
+          id: "m1",
+          bank_account_id: "b1",
+          transaction_date: "2026-11-01",
+          transaction_type: "credit",
+          amount: 1000,
+          balance_after: 1108993.48,
+          status: "pending",
+        },
+        {
+          id: "m2",
+          bank_account_id: "b1",
+          transaction_date: "2026-11-02",
+          transaction_type: "debit",
+          amount: 9993.48,
+          balance_after: 1100000,
+          status: "pending",
+        },
+      ],
+    );
+    expect(res[0]?.saldoBanco).toBe(1100000);
+    expect(res[0]?.saldoKontia).toBe(-8993.48);
+    expect(res[0]?.fuenteSaldo).toBe("balance_after");
+  });
+
+  it("SQL de auditoría no referencia ba.initial_balance ni settlement_method transfer", () => {
+    const rawSql = readFileSync(
+      resolve(process.cwd(), "db/kontia/audit_hielo_polar_single_source.sql"),
+      "utf8",
+    );
+    const sql = rawSql.replace(/--.*$/gm, "");
+    expect(sql).not.toContain("ba.initial_balance");
+    expect(sql).not.toContain("default 'transfer'");
+    expect(sql).toContain("ultimo_balance_after");
+
+    const nominaSrc = readFileSync(
+      resolve(process.cwd(), "src/kontia/pages/NominaPage.tsx"),
+      "utf8",
+    );
+    expect(nominaSrc).not.toContain("Importación masiva de recibos XML (CFDI tipo N)");
+
+    const contabSrc = readFileSync(
+      resolve(process.cwd(), "src/kontia/services/contabilidadService.ts"),
+      "utf8",
+    );
+    expect(contabSrc).toContain("cuentasRes.error");
+    expect(contabSrc).toContain("No se pudo consultar el catálogo de cuentas");
   });
 });

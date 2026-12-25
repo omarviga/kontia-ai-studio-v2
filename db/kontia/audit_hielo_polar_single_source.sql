@@ -1,26 +1,37 @@
 -- =============================================================================
--- KONTIA — Parche idempotente de auditoría Hielo Polar (fuente única CxC/CxP/Bancos/REP)
+-- KONTIA — Parche idempotente de auditoría Hielo Polar (esquema real producción)
 -- Proyecto destino: pkrxfjuquhfchbwtiqqd
 -- NO modifica supabase/migrations/ ni drizzle/.
+-- Corrige:
+--   1) Elimina referencia inexistente ba.initial_balance en dashboard_pulse_periodo
+--   2) Usa último bank_transactions.balance_after cuando current_balance = 0
+--      (coincide con la gráfica de $1.1M en vez de mostrar $0 o flujo neto -$8,993.48)
+--   3) Mantiene settlement_method CHECK ('bank','cash') de batch_04 en supplier_payments
+--   4) Asegura columnas is_active en bank_accounts y chart_of_accounts
+--   5) Unifica CxC/CxP con portfolio_invoices y REP con payment_complements vigentes
 -- Seguro para re-ejecutar. Mantiene RLS y privilegios existentes.
 -- =============================================================================
 
--- 1) Guard idempotente para columnas de caja chica en supplier_payments (CxP)
+-- 1) Columnas opcionales/esperadas por el frontend (esquema real pkrxfjuquhfchbwtiqqd)
+alter table if exists public.bank_accounts
+  add column if not exists current_balance numeric(19,4) not null default 0,
+  add column if not exists is_active boolean not null default true;
+
+alter table if exists public.chart_of_accounts
+  add column if not exists is_active boolean not null default true;
+
+update public.chart_of_accounts
+  set is_active = true
+  where is_active is null;
+
+-- supplier_payments: respetar CHECK ('bank','cash') de batch_04.sql (NO usar 'transfer')
 alter table if exists public.supplier_payments
-  add column if not exists settlement_method text not null default 'transfer',
+  add column if not exists settlement_method text,
   add column if not exists payment_date date,
   add column if not exists cash_reference text,
   add column if not exists cash_box_id uuid;
 
--- 2) Fuente única para dashboard_pulse_periodo:
---    - Bancos: usa current_balance; si una cuenta activa tiene current_balance = 0
---      pero existen bank_transactions, deriva su saldo desde el último balance_after
---      o initial_balance + SUM(credit - debit). Expone bancos.saldo_fuente.
---    - CxC / CxP: alineado con public.portfolio_invoices (cfdi_type = 'I', no cancelados,
---      descontando payment_applications confirmadas, credit_applications y supplier_payments paid).
---      Conserva ppd_sin_pago como métrica informativa secundaria.
---    - Ventas / Compras: usa coalesce(sat_status,'') not ilike '%cancel%' (inmune a mayúsculas).
---    - REP pendientes: compara UUID en mayúsculas y considera payment_complements vigentes.
+-- 2) Fuente única dashboard_pulse_periodo (SIN initial_balance)
 create or replace function public.dashboard_pulse_periodo(
   p_organization_id uuid,
   p_legal_entity_id uuid,
@@ -35,7 +46,9 @@ declare
   v_rfc text;
   v_saldo_bancos numeric := 0;
   v_saldo_reportado numeric := 0;
-  v_saldo_movs_fallback boolean := false;
+  v_flujo_neto numeric := 0;
+  v_uso_balance_after boolean := false;
+  v_uso_flujo_movs boolean := false;
   v_cuentas integer := 0;
   v_movs_pendientes integer := 0;
   v_movs_total integer := 0;
@@ -67,7 +80,8 @@ begin
   where le.id = p_legal_entity_id
     and le.organization_id = p_organization_id;
 
-  -- Bancos con fallback a movimientos cuando current_balance está en 0 pero hay transacciones.
+  -- Bancos (sin ba.initial_balance, columna inexistente en bank_accounts):
+  -- prioridad: current_balance (<> 0) -> último balance_after del extracto -> flujo neto movs.
   with cuentas_saldo as (
     select
       ba.id,
@@ -89,29 +103,33 @@ begin
         order by bt.transaction_date desc, bt.created_at desc, bt.id desc
         limit 1
       ) as ultimo_balance_after,
-      coalesce(ba.initial_balance, 0) + coalesce((
+      coalesce((
         select sum(case when bt.transaction_type = 'credit' then bt.amount else -bt.amount end)
         from public.bank_transactions bt
         where bt.bank_account_id = ba.id
           and bt.organization_id = p_organization_id
           and bt.legal_entity_id = p_legal_entity_id
-      ), 0) as saldo_calculado
+      ), 0) as flujo_neto
     from public.bank_accounts ba
     where ba.organization_id = p_organization_id
       and ba.legal_entity_id = p_legal_entity_id
-      and ba.is_active = true
+      and coalesce(ba.is_active, true) = true
   )
   select
     coalesce(sum(saldo_reportado), 0),
+    coalesce(sum(flujo_neto), 0),
     coalesce(sum(
       case
-        when saldo_reportado = 0 and num_movs > 0 then coalesce(ultimo_balance_after, saldo_calculado)
-        else saldo_reportado
+        when saldo_reportado <> 0 then saldo_reportado
+        when num_movs > 0 and ultimo_balance_after is not null then ultimo_balance_after
+        when num_movs > 0 then flujo_neto
+        else 0
       end
     ), 0),
-    coalesce(bool_or(saldo_reportado = 0 and num_movs > 0 and coalesce(ultimo_balance_after, saldo_calculado) <> 0), false),
+    coalesce(bool_or(saldo_reportado = 0 and num_movs > 0 and ultimo_balance_after is not null), false),
+    coalesce(bool_or(saldo_reportado = 0 and num_movs > 0 and ultimo_balance_after is null and flujo_neto <> 0), false),
     count(*)::integer
-  into v_saldo_reportado, v_saldo_bancos, v_saldo_movs_fallback, v_cuentas
+  into v_saldo_reportado, v_flujo_neto, v_saldo_bancos, v_uso_balance_after, v_uso_flujo_movs, v_cuentas
   from cuentas_saldo;
 
   select count(*) filter (where bt.status = 'pending'), count(*)
@@ -325,7 +343,12 @@ begin
     'bancos', jsonb_build_object(
       'saldo', v_saldo_bancos,
       'saldo_reportado', v_saldo_reportado,
-      'saldo_fuente', case when v_saldo_movs_fallback then 'movimientos_fallback' else 'current_balance' end,
+      'flujo_neto_movs', v_flujo_neto,
+      'saldo_fuente', case
+        when v_uso_balance_after then 'balance_after'
+        when v_uso_flujo_movs then 'flujo_movs'
+        else 'current_balance'
+      end,
       'cuentas', v_cuentas
     ),
     'cxc', jsonb_build_object(

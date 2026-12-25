@@ -67,7 +67,7 @@ export async function verificarContabilidad(
   const sb = getSupabase();
   const advertencias: string[] = [];
 
-  const [{ data: cuentas }, { data: polizas }, { data: partidas }, { data: periodos }, { data: gruposSat }] =
+  const [cuentasRes, polizasRes, partidasRes, periodosRes, gruposSatRes] =
     await Promise.all([
       sb
         .from('chart_of_accounts')
@@ -78,10 +78,34 @@ export async function verificarContabilidad(
       sb.from('fiscal_periods').select('status').eq('legal_entity_id', legalEntityId),
       sb.from('sat_account_groups').select('code'),
     ]);
+
+  let cuentas = cuentasRes.data as Array<{
+    account_type?: string | null;
+    sat_grouping_code?: string | null;
+    is_active?: boolean | null;
+  }> | null;
+  if (cuentasRes.error) {
+    if (/column .*is_active.* does not exist|schema cache/i.test(cuentasRes.error.message)) {
+      const retry = await sb
+        .from('chart_of_accounts')
+        .select('account_type, sat_grouping_code')
+        .eq('legal_entity_id', legalEntityId);
+      if (retry.error) {
+        throw new Error(`No se pudo consultar el catálogo de cuentas: ${retry.error.message}`);
+      }
+      cuentas = (retry.data ?? []).map((c) => ({ ...c, is_active: true }));
+    } else {
+      throw new Error(`No se pudo consultar el catálogo de cuentas: ${cuentasRes.error.message}`);
+    }
+  }
+  const polizas = polizasRes.error ? [] : polizasRes.data;
+  const partidas = partidasRes.error ? [] : partidasRes.data;
+  const periodos = periodosRes.error ? [] : periodosRes.data;
+  const gruposSat = gruposSatRes.error ? [] : gruposSatRes.data;
+  if (polizasRes.error) {
+    advertencias.push(`No se pudieron leer las pólizas: ${polizasRes.error.message}`);
+  }
   const codigosSat = new Set((gruposSat ?? []).map((g) => String(g.code)));
-  void polizas;
-  void partidas;
-  void periodos;
 
   const cuentasArr = cuentas ?? [];
   const porTipo: Record<string, number> = {};

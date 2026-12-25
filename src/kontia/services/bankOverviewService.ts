@@ -21,7 +21,7 @@ export interface CuentaBanco {
   clabe: string;
   currency: string;
   current_balance: number;
-  initial_balance: number;
+  initial_balance?: number | null;
   is_active?: boolean;
 }
 
@@ -45,6 +45,7 @@ export interface ResumenCuenta {
   saldoBanco: number;
   saldoKontia: number;
   diferencia: number;
+  fuenteSaldo?: 'current_balance' | 'balance_after' | 'flujo_movs';
 }
 
 export interface PuntoSaldo {
@@ -67,10 +68,31 @@ export function resumenCuentas(
   return cuentas.map((cuenta) => {
     const propios = movimientos.filter((m) => m.bank_account_id === cuenta.id);
     const pendientes = propios.filter((m) => String(m.status).toLowerCase() === 'pending').length;
-    const saldoKontia = r2(
-      Number(cuenta.initial_balance ?? 0) + propios.reduce((n, m) => n + signo(m), 0)
-    );
-    const saldoBanco = r2(Number(cuenta.current_balance ?? 0));
+    const ordenadosConSaldo = propios
+      .filter((m) => m.balance_after !== null && m.balance_after !== undefined && Number.isFinite(Number(m.balance_after)))
+      .sort((a, b) =>
+        fechaDe(a.transaction_date) === fechaDe(b.transaction_date)
+          ? String(a.created_at ?? a.id).localeCompare(String(b.created_at ?? b.id))
+          : fechaDe(a.transaction_date).localeCompare(fechaDe(b.transaction_date))
+      );
+    const ultimoBalanceAfter =
+      ordenadosConSaldo.length > 0
+        ? r2(Number(ordenadosConSaldo.at(-1)!.balance_after))
+        : null;
+    const saldoInicial = Number(cuenta.initial_balance ?? 0);
+    const saldoKontia = r2(saldoInicial + propios.reduce((n, m) => n + signo(m), 0));
+    const reportado = r2(Number(cuenta.current_balance ?? 0));
+    let saldoBanco = reportado;
+    let fuenteSaldo: 'current_balance' | 'balance_after' | 'flujo_movs' = 'current_balance';
+    if (reportado === 0 && propios.length > 0) {
+      if (ultimoBalanceAfter !== null) {
+        saldoBanco = ultimoBalanceAfter;
+        fuenteSaldo = 'balance_after';
+      } else {
+        saldoBanco = saldoKontia;
+        fuenteSaldo = 'flujo_movs';
+      }
+    }
     return {
       id: cuenta.id,
       banco: String(cuenta.bank_name),
@@ -80,6 +102,7 @@ export function resumenCuentas(
       saldoBanco,
       saldoKontia,
       diferencia: r2(saldoBanco - saldoKontia),
+      fuenteSaldo,
     };
   });
 }
