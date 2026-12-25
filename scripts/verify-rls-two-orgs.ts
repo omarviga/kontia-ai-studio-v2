@@ -127,6 +127,12 @@ async function ejecutar(): Promise<void> {
     orgAId = String(orgs[0]?.["id"] ?? "");
     orgBId = String(orgs[1]?.["id"] ?? "");
 
+    const { error: errPlan } = await admin.from("sat_download_entitlements").insert([
+      { organization_id: orgAId, plan_code: "despacho" },
+      { organization_id: orgBId, plan_code: "despacho" },
+    ]);
+    if (errPlan) throw new Error(`Error asignando plan: ${errPlan.message}`);
+
     const { error: errMem } = await admin.from("memberships").insert([
       {
         organization_id: orgAId,
@@ -192,6 +198,11 @@ async function ejecutar(): Promise<void> {
           subtotal_amount: 1000,
           iva_amount: 160,
           payment_method: "PUE",
+          version: "4.0",
+          discount_amount: 0, ieps_amount: 0, ret_isr: 0, ret_iva: 0,
+          currency: "MXN", exchange_rate: 1, exportacion: "01",
+          sat_status: "vigente", is_69b_risk: false, rep_status: "not_applicable",
+          reconciled_amount: 0, raw_data: {},
           xml_storage_path: `${orgAId}/${uuidCfdiA}.xml`,
           xml_hash: `hash-a-${runId}`,
         },
@@ -209,6 +220,11 @@ async function ejecutar(): Promise<void> {
           subtotal_amount: 2000,
           iva_amount: 320,
           payment_method: "PUE",
+          version: "4.0",
+          discount_amount: 0, ieps_amount: 0, ret_isr: 0, ret_iva: 0,
+          currency: "MXN", exchange_rate: 1, exportacion: "01",
+          sat_status: "vigente", is_69b_risk: false, rep_status: "not_applicable",
+          reconciled_amount: 0, raw_data: {},
           xml_storage_path: `${orgBId}/${uuidCfdiB}.xml`,
           xml_hash: `hash-b-${runId}`,
         },
@@ -323,9 +339,11 @@ async function ejecutar(): Promise<void> {
         : "ALERTA: se permitió insertar en Org B",
     );
 
-    const updCross = await clientA
+        const rpcAislado = await clientA.rpc("verificar_aceptacion", { p_id: casoBId });
+
+            const updCross = await clientA
       .from("cfdi_documents")
-      .update({ sat_status: "cancelled" })
+      .update({ sat_status: "cancelado" })
       .eq("id", cfdiBId)
       .select("id");
     const updAfectadas = updCross.data?.length ?? 0;
@@ -338,13 +356,20 @@ async function ejecutar(): Promise<void> {
     );
 
     // 7. Auditoría en vivo de RPCs SECURITY DEFINER
-    const rpcVerif = await clientA.rpc("verificar_aceptacion", { p_id: casoBId });
+    const filtrado =
+      !rpcAislado.error &&
+      rpcAislado.data?.ok === false &&
+      Array.isArray(rpcAislado.data?.errores) &&
+      rpcAislado.data.errores.includes("Caso no encontrado") &&
+      rpcAislado.data.status === undefined;
     registrar(
       "RPC verificar_aceptacion aislado (Usuario A -> caso de Org B)",
-      Boolean(rpcVerif.error),
-      rpcVerif.error
-        ? `Protegido (${rpcVerif.error.message})`
-        : `EXPUESTO: devolvió ${JSON.stringify(rpcVerif.data)} sin validar membresía`,
+      Boolean(rpcAislado.error) || filtrado,
+      rpcAislado.error
+        ? `Protegido (${rpcAislado.error.message})`
+        : filtrado
+          ? "Protegido (responde «Caso no encontrado», sin datos)"
+          : `EXPUESTO: devolvió ${JSON.stringify(rpcAislado.data)}`,
     );
 
     const rpcSnap = await clientA.rpc("sensitive_fields_snapshot");
