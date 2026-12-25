@@ -397,10 +397,13 @@ export function mapearDfnAReciboExportable(row: Record<string, unknown>): Recibo
     fechaSoloDia(row['issue_date'] as string | null) ||
     '';
 
+  const periodoPorFechaPago = periodoDesdeFecha(fechaPago);
   const periodo =
-    nominaRaw?.accounting?.fiscalYear && nominaRaw?.accounting?.month
-      ? `${nominaRaw.accounting.fiscalYear}-${String(nominaRaw.accounting.month).padStart(2, '0')}`
-      : periodoDesdeFecha(fechaPago);
+    nominaRaw?.document?.fechaPago && /^\d{4}-\d{2}$/.test(periodoPorFechaPago)
+      ? periodoPorFechaPago
+      : nominaRaw?.accounting?.fiscalYear && nominaRaw?.accounting?.month
+        ? `${nominaRaw.accounting.fiscalYear}-${String(nominaRaw.accounting.month).padStart(2, '0')}`
+        : periodoPorFechaPago;
 
   const earnings = Array.isArray(nominaRaw?.earnings) ? nominaRaw.earnings : [];
   const sumPercepcionesGravadas = earnings.reduce(

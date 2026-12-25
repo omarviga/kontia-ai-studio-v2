@@ -18,7 +18,7 @@ interface Propuesta{id:string;concept:string;status:string;entry_date:string;lin
 interface Paquete{id:string;snapshotId:string;manifest:Record<string,unknown>;archivos:Array<{nombre:string;base64:string;xml:string}>}
 function descargar(nombre:string,contenido:BlobPart,tipo:string){const url=URL.createObjectURL(new Blob([contenido],{type:tipo}));const a=document.createElement('a');a.href=url;a.download=nombre;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 export default function ContabilidadElectronicaPage(){
- const {activeOrganization,activeRole}=useAuth();const org=activeOrganization?.id;
+ const {activeOrganization,activeLegalEntityId,activeRole}=useAuth();const org=activeOrganization?.id;
  const autorizado=['owner','admin','accountant'].includes(activeRole??'');
  const [entidades,setEntidades]=useState<Entidad[]>([]),[entidad,setEntidad]=useState(''),[cuentas,setCuentas]=useState<Cuenta[]>([]);
  const [periodo,setPeriodo]=useState(new Date().toISOString().slice(0,7));
@@ -33,9 +33,9 @@ export default function ContabilidadElectronicaPage(){
  useEffect(()=>setPreview(''),[paquete]);
  const contexto=useRef(0);const abort=useRef<AbortController|null>(null);
  useEffect(()=>{let vivo=true;setEntidades([]);setEntidad('');setCuentas([]);setPaquete(null);setError([]);
-  if(org)void cargarEmpresasYActiva(org).then(({entities,activa})=>{if(!vivo)return;setEntidades(entities);setEntidad((p)=>p||activa||entities[0]?.id||'');});
+  if(org)void cargarEmpresasYActiva(org).then(({entities,activa})=>{if(!vivo)return;setEntidades(entities);const target=activeLegalEntityId&&entities.some(e=>e.id===activeLegalEntityId)?activeLegalEntityId:(activa||entities[0]?.id||'');setEntidad(target);});
   return()=>{vivo=false;contexto.current++;abort.current?.abort();};
- },[org]);
+ },[org,activeLegalEntityId]);
  useEffect(()=>{let vivo=true;contexto.current++;abort.current?.abort();setOcupado(false);setPaquete(null);setPreview('');setRevision(null);setCuentas([]);setPropuestas([]);setLineas([{account_id:'',debit:'0.00',credit:'0.00',concept:''},{account_id:'',debit:'0.00',credit:'0.00',concept:''}]);setConcepto('');setReferencia(generarUuid());
   if(entidad&&org)void(async()=>{try{const lista:Cuenta[]=[];for(let n=0;;n+=500){const r=await getSupabase().from('chart_of_accounts').select('id,account_code,account_name').eq('organization_id',org).eq('legal_entity_id',entidad).eq('is_active',true).order('account_code').range(n,n+499);if(r.error)throw r.error;lista.push(...r.data);if(r.data.length<500)break;}if(vivo)setCuentas(lista);}catch(e){if(vivo)setError([(e as Error).message]);}})();
   return()=>{vivo=false;contexto.current++;abort.current?.abort();};
@@ -56,7 +56,7 @@ export default function ContabilidadElectronicaPage(){
  return <main className="p-space-md space-y-5">
   <header><h1 className="font-headline-lg">Contabilidad electrónica</h1><p>Propuestas, pólizas y archivos Anexo 24. Presentación manual ante el SAT.</p><p role="note" className="mt-2 rounded-lg bg-amber-50 p-3 text-amber-900">Validación técnica offline. La generación no acredita presentación, aceptación ni certificación fiscal.</p></header>
   <label className="block">Entidad legal <select className={input} value={entidad} disabled={ocupado} onChange={e=>{setEntidad(e.target.value);setPagina(0);}}><option value="">Seleccione entidad</option>{entidades.map(e=><option key={e.id} value={e.id}>{e.rfc}</option>)}</select></label>
-  {!!error.length&&<div role="alert" className="rounded-lg bg-red-50 p-3 text-red-900"><ul>{error.map((e,i)=><li key={i}>{e}</li>)}</ul><Link to="/polizas" className="underline">Revisar pólizas</Link></div>}
+  {!!error.length&&<div role="alert" className="rounded-lg bg-red-50 p-3 text-red-900"><ul>{error.map((e,i)=><li key={i}>{e}</li>)}</ul><div className="mt-1 flex flex-wrap gap-3 text-sm"><Link to="/contabilidad/catalogo" className="underline">Revisar catálogo de cuentas</Link><Link to="/contabilidad/balanza" className="underline">Ver balanza</Link></div></div>}
   {mensaje&&<p role="status">{mensaje}</p>}
   <section className="rounded-xl border border-outline-variant p-4 space-y-3"><h2 className="font-headline-sm">Paquete Anexo 24</h2>
    <label>Período <input type="month" className={input} value={periodo} onChange={e=>{setPeriodo(e.target.value);setPaquete(null);}}/></label>
@@ -66,7 +66,7 @@ export default function ContabilidadElectronicaPage(){
    {tipos.some(t=>['PL','XC','XF'].includes(t))&&<div className="flex flex-wrap gap-3"><label>Solicitud <select className={input} value={solicitud} onChange={e=>{setSolicitud(e.target.value);setPaquete(null);}}>{['AF','FC','DE','CO'].map(t=><option key={t}>{t}</option>)}</select></label><label>{['AF','FC'].includes(solicitud)?'Número de orden':'Número de trámite'}<input className={input} value={['AF','FC'].includes(solicitud)?orden:tramite} onChange={e=>{['AF','FC'].includes(solicitud)?setOrden(e.target.value):setTramite(e.target.value);setPaquete(null);}}/></label></div>}
     <p className="text-xs text-on-surface-variant">
       Nota: la validación XSD oficial en servidor requiere Python y esquemas XSD externos. Para generar los XML de Anexo 24 directamente en tu navegador, usa{' '}
-      <Link className="font-semibold text-primary underline" to="/contabilidad/paquete-mensual">
+      <Link className="font-semibold text-primary underline" to="/contabilidad/cierre?tab=paquete">
         Paquete mensual
       </Link>
       .

@@ -51,7 +51,7 @@ const fechaCorta = (iso: string | null) => {
 };
 
 export function PolizasPage() {
-  const { activeOrganization } = useAuth();
+  const { activeOrganization, activeLegalEntityId } = useAuth();
   const fileRef = useRef<HTMLInputElement>(null);
 
   const [legalEntityId, setLegalEntityId] = useState<string | null>(null);
@@ -74,7 +74,11 @@ export function PolizasPage() {
     setCargando(true);
     setError(null);
     try {
-      const { activa: entidad } = await cargarEmpresasYActiva(orgActiva);
+      const { entities, activa } = await cargarEmpresasYActiva(orgActiva);
+      const entidad =
+        (activeLegalEntityId && entities.some((e) => e.id === activeLegalEntityId)
+          ? activeLegalEntityId
+          : null) ?? activa;
       setLegalEntityId(entidad);
       setOrgId(orgActiva);
       setPolizas(entidad ? await listarPolizas(entidad) : []);
@@ -83,7 +87,7 @@ export function PolizasPage() {
     } finally {
       setCargando(false);
     }
-  }, [orgActiva]);
+  }, [orgActiva, activeLegalEntityId]);
 
   useEffect(() => {
     void cargar();

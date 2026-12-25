@@ -16,8 +16,9 @@
  * ALCANCE: el API sólo existe con `npm run dev`. Si se abre el build estático sin
  * el servidor de desarrollo, la página lo dice en lugar de fallar en silencio.
  */
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { useAuth } from '@/kontia/contexts/AuthContext';
 
 interface EstadoCaptcha {
   sessionId: string;
@@ -33,9 +34,16 @@ interface Exploracion {
 type Fase = 'datos' | 'captcha' | 'listo';
 
 export function CiecConnectionPage() {
-  const [rfc, setRfc] = useState('');
+  const { activeLegalEntity } = useAuth();
+  const [rfc, setRfc] = useState(() => activeLegalEntity?.rfc ?? '');
   const [password, setPassword] = useState('');
   const [captchaTexto, setCaptchaTexto] = useState('');
+
+  useEffect(() => {
+    if (activeLegalEntity?.rfc) {
+      setRfc((prev) => (prev.trim() ? prev : activeLegalEntity.rfc));
+    }
+  }, [activeLegalEntity?.rfc]);
 
   const [fase, setFase] = useState<Fase>('datos');
   const [estado, setEstado] = useState<EstadoCaptcha | null>(null);

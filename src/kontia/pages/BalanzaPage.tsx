@@ -46,7 +46,7 @@ const GRUPOS: Array<{ tipo: string; titulo: string }> = [
 ];
 
 export function BalanzaPage() {
-  const { activeOrganization } = useAuth();
+  const { activeOrganization, activeLegalEntityId } = useAuth();
   const [legalEntityId, setLegalEntityId] = useState<string | null>(null);
   const [datos, setDatos] = useState<DatosContables | null>(null);
   const [verificacion, setVerificacion] = useState<VerificacionCatalogo | null>(null);
@@ -66,8 +66,11 @@ export function BalanzaPage() {
     setCargando(true);
     setError(null);
     try {
-      const { activa } = await cargarEmpresasYActiva(orgActiva);
-      const entidad = activa;
+      const { entities, activa } = await cargarEmpresasYActiva(orgActiva);
+      const entidad =
+        (activeLegalEntityId && entities.some((e) => e.id === activeLegalEntityId)
+          ? activeLegalEntityId
+          : null) ?? activa;
       setLegalEntityId(entidad);
       if (!entidad) {
         setDatos(null);
@@ -88,7 +91,7 @@ export function BalanzaPage() {
     } finally {
       setCargando(false);
     }
-  }, [orgActiva]);
+  }, [orgActiva, activeLegalEntityId]);
 
   useEffect(() => {
     void cargar();
@@ -150,6 +153,12 @@ export function BalanzaPage() {
         <section className="mt-4 rounded-xl border border-error bg-error-container/25 p-space-md">
           <p className="font-label-md font-semibold text-on-error-container">
             No se puede emitir la balanza todavía
+          </p>
+          <p className="mt-1 font-label-xs text-on-error-container">
+            Estado actual: <strong className="tabular-nums">{verificacion.cuentas}</strong>{' '}
+            {verificacion.cuentas === 1 ? 'cuenta' : 'cuentas'} en catálogo ·{' '}
+            <strong className="tabular-nums">{verificacion.polizas.posted}</strong> pólizas
+            contabilizadas ({verificacion.polizas.draft} borrador(es)).
           </p>
           <ul className="mt-2 space-y-1">
             {verificacion.advertencias.map((a) => (

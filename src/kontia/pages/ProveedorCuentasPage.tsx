@@ -5,7 +5,7 @@ import { listarProveedores, listarCuentasProveedor, guardarCuentaProveedor, desa
 type Entidad = { id: string; rfc: string; legal_name: string | null };
 const INPUT = 'rounded-lg border border-outline-variant bg-surface-container-lowest p-2 text-sm';
 export function ProveedorCuentasPage() {
-  const { activeOrganization, activeRole, canAccessEntity } = useAuth();
+  const { activeOrganization, activeLegalEntityId, activeRole, canAccessEntity } = useAuth();
   const org = activeOrganization?.id ?? '';
   const puede = ['owner', 'admin', 'accountant', 'treasury'].includes(activeRole ?? '');
   const [entidades, setEntidades] = useState<Entidad[]>([]);
@@ -19,7 +19,7 @@ export function ProveedorCuentasPage() {
   const [beneficiario, setBeneficiario] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
-  useEffect(() => { if (!org) return; void cargarEmpresasYActiva(org).then(({ entities, activa }) => { const l = entities.filter((e) => canAccessEntity(e.id)); const preferida = l.find((e) => e.id === activa)?.id ?? l[0]?.id ?? ''; setEntidades(l); setEntidad((p) => l.some((e) => e.id === p) ? p : preferida); }); }, [org]);
+  useEffect(() => { if (!org) return; void cargarEmpresasYActiva(org).then(({ entities, activa }) => { const l = entities.filter((e) => canAccessEntity(e.id)); const target = activeLegalEntityId && l.some((e) => e.id === activeLegalEntityId) ? activeLegalEntityId : activa; const preferida = l.find((e) => e.id === target)?.id ?? l[0]?.id ?? ''; setEntidades(l); setEntidad(preferida); }); }, [org, activeLegalEntityId]);
   const cargar = async () => { if (!org || !entidad) return; setError(null); try { const [p, c] = await Promise.all([listarProveedores(org, entidad), listarCuentasProveedor(org, entidad)]); setProveedores(p); setCuentas(c); } catch (e) { setError((e as Error).message); } };
   useEffect(() => { void cargar(); }, [org, entidad]);
   const guardar = async (e: React.FormEvent) => { e.preventDefault(); setError(null); setAviso(null); try { await guardarCuentaProveedor({ organizationId: org, entity: entidad, providerId: provider, alias, bankName: bank, clabe, beneficiaryName: beneficiario }); setAviso('Cuenta bancaria guardada.'); setAlias(''); setBank(''); setClabe(''); setBeneficiario(''); await cargar(); } catch (err) { setError((err as Error).message); } };

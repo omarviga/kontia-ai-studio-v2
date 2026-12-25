@@ -140,7 +140,22 @@ export function BankOverview({
               </span>
               <div>
                 <p className="font-label-xs text-on-surface-variant">Saldo en bancos</p>
-                <p className="font-headline-sm font-bold tabular-nums">{dinero(totales.saldoBanco)}</p>
+                <p className="font-headline-sm font-bold tabular-nums">
+                  {dinero(
+                    totales.saldoBanco === 0 && totales.movimientos > 0 && Math.abs(totales.saldoKontia) > 0
+                      ? totales.saldoKontia
+                      : totales.saldoBanco
+                  )}
+                </p>
+                {totales.saldoBanco === 0 && totales.movimientos > 0 && Math.abs(totales.saldoKontia) > 0 ? (
+                  <p className="font-label-xs text-amber-800">
+                    Derivado de movimientos (saldo reportado por banco: {dinero(0)})
+                  </p>
+                ) : totales.movimientos > 0 && Math.abs(totales.diferencia) > 0.01 ? (
+                  <p className="font-label-xs text-on-surface-variant tabular-nums">
+                    Seg. movimientos: {dinero(totales.saldoKontia)}
+                  </p>
+                ) : null}
               </div>
             </div>
             <div className="flex items-center gap-3">

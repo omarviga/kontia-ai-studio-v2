@@ -111,16 +111,48 @@ export function RepFollowupWorkspace({
       return validateRepQueue(data as RepQueue, entity);
     },
   });
+  const standaloneRepQuery = useQuery({
+    queryKey: ["rep-standalone-count", org, entity],
+    staleTime: 30_000,
+    queryFn: async () => {
+      const { count, error } = await getSupabase()
+        .from("payment_complements")
+        .select("id", { count: "exact", head: true })
+        .eq("organization_id", org)
+        .eq("legal_entity_id", entity)
+        .is("payment_collection_id", null)
+        .neq("is_current", false)
+        .not("status", "in", "(superseded,rejected)");
+      if (error) return 0;
+      return count ?? 0;
+    },
+  });
   useRepRealtimeSync({
     organizationId: org,
     legalEntityId: entity,
     onUpdate: () => {
       void query.refetch();
+      void standaloneRepQuery.refetch();
     },
   });
   const data = query.data;
+  const standaloneCount = standaloneRepQuery.data ?? 0;
   return (
     <section className="space-y-4">
+      {standaloneCount > 0 && (
+        <div
+          role="note"
+          className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900"
+        >
+          Hay <strong className="tabular-nums">{standaloneCount}</strong> complemento(s) REP 2.0
+          importado(s) sin cobro asociado en <code>payment_collections</code>. Por eso esta cola de
+          seguimiento muestra menos registros que el Monitor; consúltalos en la pestaña{' '}
+          <a href="/rep?tab=monitor" className="font-semibold underline">
+            Facturas sin REP (Monitor)
+          </a>
+          .
+        </div>
+      )}
       <form
         className="flex flex-wrap gap-3 items-end"
         onSubmit={(e) => {

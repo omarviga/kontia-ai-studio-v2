@@ -1,0 +1,138 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { render, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import { describe, expect, it, vi } from "vitest";
+import { SatSetupForm } from "@/kontia/pages/SatSetupPage";
+import { parsearNomina12 } from "@/kontia/services/nomina/parserNomina12";
+import type { SatSetupStatus } from "@/kontia/services/satOnboarding";
+
+const sampleStatus: SatSetupStatus = {
+  demo_mode: false,
+  needs_setup: true,
+  window: {
+    configured: true,
+    plan_name: "Despacho",
+    date_from: "2026-01-01",
+    date_to: "2026-12-31",
+    rfc_limit: 5,
+    bank_limit: 5,
+    bank_scope: "entity",
+    reason: "",
+  },
+  entities: [
+    {
+      id: "ent-eku",
+      rfc: "EKU9003173C9",
+      name: "Empresa Inicial EKU",
+      credentials: [],
+    },
+    {
+      id: "ent-hielo",
+      rfc: "HPA100101AA1",
+      name: "Hielo Polar SA de CV",
+      credentials: [],
+    },
+  ],
+};
+
+describe("Auditoría Hielo Polar — regresiones clave", () => {
+  it("SatSetupForm preselecciona la empresa activa (Hielo Polar) y no entities[0] (EKU)", () => {
+    render(
+      <MemoryRouter>
+        <SatSetupForm
+          org="org-1"
+          activeLegalEntityId="ent-hielo"
+          activeLegalEntityRfc="HPA100101AA1"
+          activeLegalEntityName="Hielo Polar SA de CV"
+          data={sampleStatus}
+          role="owner"
+          refresh={vi.fn().mockResolvedValue(undefined)}
+          finish={vi.fn().mockResolvedValue(undefined)}
+        />
+      </MemoryRouter>,
+    );
+
+    const select = screen.getByLabelText("Empresa") as HTMLSelectElement;
+    expect(select.value).toBe("ent-hielo");
+    expect(screen.getByText("HPA100101AA1")).toBeTruthy();
+  });
+
+  it("SatSetupForm no cae silenciosamente en EKU si la empresa activa no está en la lista", () => {
+    render(
+      <MemoryRouter>
+        <SatSetupForm
+          org="org-1"
+          activeLegalEntityId="ent-otra"
+          activeLegalEntityRfc="OTR100101AA1"
+          activeLegalEntityName="Otra Empresa"
+          data={sampleStatus}
+          role="owner"
+          refresh={vi.fn().mockResolvedValue(undefined)}
+          finish={vi.fn().mockResolvedValue(undefined)}
+        />
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByRole("alert").textContent).toContain("Otra Empresa");
+    const select = screen.getByLabelText(
+      "Selecciona explícitamente la empresa a conectar",
+    ) as HTMLSelectElement;
+    expect(select.value).toBe("");
+  });
+
+  it("parsearNomina12 asigna fiscalYear y month desde FechaPago para evitar mezclar octubre/noviembre", () => {
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<cfdi:Comprobante xmlns:cfdi="http://www.sat.gob.mx/cfd/4"
+  xmlns:tfd="http://www.sat.gob.mx/TimbreFiscalDigital"
+  xmlns:nomina12="http://www.sat.gob.mx/nomina12"
+  Version="4.0" Fecha="2026-11-02T10:00:00" SubTotal="10000.00" Total="8500.00" Moneda="MXN" TipoDeComprobante="N">
+  <cfdi:Emisor Rfc="HPA100101AA1" Nombre="HIELO POLAR" />
+  <cfdi:Receptor Rfc="PEGJ800101AA1" Nombre="JUAN PEREZ" />
+  <cfdi:Complemento>
+    <nomina12:Nomina Version="1.2" TipoNomina="O" FechaPago="2026-10-31" FechaInicialPago="2026-10-16" FechaFinalPago="2026-10-31" NumDiasPagados="15" TotalPercepciones="10000.00" TotalDeducciones="1500.00">
+      <nomina12:Emisor />
+      <nomina12:Receptor Curp="PEGJ800101HXXXXX01" NumSeguridadSocial="12345678901" FechaInicioRelLaboral="2020-01-01" TipoContrato="01" TipoRegimen="02" NumEmpleado="10" PeriodicidadPago="04" ClaveEntFed="CMX" />
+      <nomina12:Percepciones TotalSueldos="10000.00" TotalGravado="10000.00" TotalExento="0.00">
+        <nomina12:Percepcion TipoPercepcion="001" Clave="001" Concepto="Sueldo" ImporteGravado="10000.00" ImporteExento="0.00" />
+      </nomina12:Percepciones>
+      <nomina12:Deducciones TotalOtrasDeducciones="0.00" TotalImpuestosRetenidos="1500.00">
+        <nomina12:Deduccion TipoDeduccion="002" Clave="002" Concepto="ISR" Importe="1500.00" />
+      </nomina12:Deducciones>
+    </nomina12:Nomina>
+    <tfd:TimbreFiscalDigital Version="1.1" UUID="11111111-2222-3333-4444-555555555555" />
+  </cfdi:Complemento>
+</cfdi:Comprobante>`;
+
+    const doc = parsearNomina12(xml, { tenantId: "org-1" });
+    expect(doc.document.fechaPago).toBe("2026-10-31");
+    expect(doc.accounting.fiscalYear).toBe(2026);
+    expect(doc.accounting.month).toBe(10);
+  });
+
+  it("CatalogoCuentasPage usa revenue en lugar de income y NominaPage unifica Chekador sin panel duplicado", () => {
+    const catalogoSrc = readFileSync(
+      resolve(process.cwd(), "src/kontia/pages/CatalogoCuentasPage.tsx"),
+      "utf8",
+    );
+    expect(catalogoSrc).toContain("revenue: 'Ingreso'");
+    expect(catalogoSrc).not.toContain("income:");
+
+    const nominaSrc = readFileSync(
+      resolve(process.cwd(), "src/kontia/pages/NominaPage.tsx"),
+      "utf8",
+    );
+    expect((nominaSrc.match(/<NominaXmlImportPanel/g) ?? []).length).toBe(1);
+    expect(nominaSrc).not.toMatch(/Chekdor/);
+  });
+
+  it("ContabilidadElectronicaPage no contiene enlace autorreferencial /polizas ni ruta rota /contabilidad/paquete-mensual", () => {
+    const src = readFileSync(
+      resolve(process.cwd(), "src/kontia/pages/ContabilidadElectronicaPage.tsx"),
+      "utf8",
+    );
+    expect(src).not.toContain('to="/polizas"');
+    expect(src).not.toContain('to="/contabilidad/paquete-mensual"');
+    expect(src).toContain('to="/contabilidad/cierre?tab=paquete"');
+  });
+});

@@ -234,8 +234,10 @@ export function parsearNomina12(xml: string, ctx: ContextoParseo): CanonicalDocu
   };
 
   const fechaEmision = attr(comprobante, 'Fecha');
-  const anio = Number(fechaEmision.slice(0, 4)) || new Date().getFullYear();
-  const mes = Number(fechaEmision.slice(5, 7)) || new Date().getMonth() + 1;
+  const fechaPago = attr(nomina, 'FechaPago') || undefined;
+  const fechaPeriodo = fechaPago ?? fechaEmision;
+  const anio = Number(fechaPeriodo.slice(0, 4)) || new Date().getFullYear();
+  const mes = Number(fechaPeriodo.slice(5, 7)) || new Date().getMonth() + 1;
 
   return {
     tenantId: ctx.tenantId,
@@ -251,7 +253,7 @@ export function parsearNomina12(xml: string, ctx: ContextoParseo): CanonicalDocu
       rfcReceptor,
       nombreReceptor,
       fechaEmision,
-      fechaPago: attr(nomina, 'FechaPago') || undefined,
+      fechaPago,
       estatusSAT: ctx.estatusSAT ?? 'VIGENTE',
       subtotal: num(attr(comprobante, 'SubTotal')),
       total: totalComprobante,

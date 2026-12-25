@@ -52,7 +52,7 @@ const fecha = (iso: string) => new Date(iso).toLocaleDateString('es-MX');
 const porVencer = (iso: string) => new Date(iso).getTime() - Date.now() < 30 * 86_400_000;
 
 export default function CertificadosPage() {
-  const { activeOrganization } = useAuth();
+  const { activeOrganization, activeLegalEntityId } = useAuth();
   const orgId = activeOrganization?.id ?? null;
   const [entityId, setEntityId] = useState<string | null>(null);
   const [entidades, setEntidades] = useState<Array<{ id: string; rfc: string; name: string }>>([]);
@@ -75,7 +75,10 @@ export default function CertificadosPage() {
         sb.from('sat_certificates').select('no_certificado, valid_from, valid_to, source, status').order('valid_to', { ascending: true }),
         sb.from('sat_certificates_staging').select('id, no_certificado, valid_from, valid_to, source, status, review_reason').order('downloaded_at', { ascending: false }).limit(30),
       ]);
-      const id = activa;
+      const id =
+        (activeLegalEntityId && entidadesOrg.some((e) => e.id === activeLegalEntityId)
+          ? activeLegalEntityId
+          : null) ?? activa;
       setEntityId(id);
       setEntidades(
         (entidadesOrg ?? []).map((e) => ({
@@ -98,11 +101,13 @@ export default function CertificadosPage() {
           c[k] = (c[k] ?? 0) + 1;
         }
         setConteos(c);
+      } else {
+        setConteos({});
       }
     } catch (e) {
       setError((e as Error).message);
     }
-  }, [orgId]);
+  }, [orgId, activeLegalEntityId]);
 
   useEffect(() => {
     void cargar();

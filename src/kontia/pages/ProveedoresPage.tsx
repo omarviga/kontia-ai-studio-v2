@@ -30,6 +30,7 @@ import {
 } from '@/kontia/components/ui/table';
 import { useAuth } from '@/kontia/contexts/AuthContext';
 import { cargarEmpresasYActiva } from '@/kontia/hooks/useActiveEntity';
+import { getSupabase } from '@/kontia/lib/supabase';
 import {
   listarAlertasProveedores,
   listarProveedores,
@@ -48,11 +49,12 @@ const fechaCorta = (iso: string | null) => {
 };
 
 export function ProveedoresPage() {
-  const { activeOrganization } = useAuth();
+  const { activeOrganization, activeLegalEntityId, activeLegalEntity } = useAuth();
   const [orgId, setOrgId] = useState<string | null>(null);
   const [entityId, setEntityId] = useState<string | null>(null);
   const [proveedores, setProveedores] = useState<ProveedorListado[]>([]);
   const [alertas, setAlertas] = useState<AlertaProveedor[]>([]);
+  const [cfdisRecibidosSinSync, setCfdisRecibidosSinSync] = useState<number>(0);
   const [cargando, setCargando] = useState(true);
   const [sincronizando, setSincronizando] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -67,12 +69,17 @@ export function ProveedoresPage() {
     setCargando(true);
     setError(null);
     try {
-      const { activa: entidad } = await cargarEmpresasYActiva(orgActiva);
+      const { entities, activa } = await cargarEmpresasYActiva(orgActiva);
+      const entidad =
+        (activeLegalEntityId && entities.some((e) => e.id === activeLegalEntityId)
+          ? activeLegalEntityId
+          : null) ?? activa;
       setEntityId(entidad);
       setOrgId(orgActiva);
       if (!entidad) {
         setProveedores([]);
         setAlertas([]);
+        setCfdisRecibidosSinSync(0);
         return;
       }
       const [ps, as] = await Promise.all([
@@ -81,12 +88,28 @@ export function ProveedoresPage() {
       ]);
       setProveedores(ps);
       setAlertas(as);
+      if (ps.length === 0) {
+        const rfcEntidad =
+          entities.find((e) => e.id === entidad)?.rfc ?? activeLegalEntity?.rfc ?? '';
+        const sb = getSupabase();
+        const q = sb
+          .from('cfdi_documents')
+          .select('id', { count: 'exact', head: true })
+          .eq('organization_id', orgActiva)
+          .eq('legal_entity_id', entidad);
+        const { count } = rfcEntidad
+          ? await q.eq('receiver_rfc', rfcEntidad)
+          : await q;
+        setCfdisRecibidosSinSync(count ?? 0);
+      } else {
+        setCfdisRecibidosSinSync(0);
+      }
     } catch (e) {
       setError((e as Error).message);
     } finally {
       setCargando(false);
     }
-  }, [orgActiva]);
+  }, [orgActiva, activeLegalEntityId, activeLegalEntity?.rfc]);
 
   useEffect(() => {
     void cargar();
@@ -248,10 +271,32 @@ export function ProveedoresPage() {
           <p className="p-space-sm font-body-sm text-on-surface-variant">Cargando…</p>
         )}
         {!cargando && proveedores.length === 0 && (
-          <p className="p-space-sm font-body-sm text-on-surface-variant">
-            Sin proveedores todavía. Pulsa «Sincronizar desde CFDI» para derivarlos de la
-            facturación recibida.
-          </p>
+          <div className="p-space-sm space-y-2">
+            <p className="font-body-sm text-on-surface-variant">
+              {cfdisRecibidosSinSync > 0 ? (
+                <>
+                  El directorio <code>providers</code> aún está en 0, pero hay{' '}
+                  <strong className="text-on-surface tabular-nums">
+                    {cfdisRecibidosSinSync} CFDI recibidos
+                  </strong>{' '}
+                  listos para derivar proveedores y revisar estatus 69-B.
+                </>
+              ) : (
+                <>
+                  Sin proveedores todavía. Pulsa «Sincronizar desde CFDI» para derivarlos de la
+                  facturación recibida.
+                </>
+              )}
+            </p>
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={sincronizando || !entityId}
+              onClick={() => void sincronizar()}
+            >
+              {sincronizando ? 'Sincronizando…' : 'Sincronizar desde CFDI'}
+            </Button>
+          </div>
         )}
 
         <div className="max-h-[30rem] overflow-y-auto overflow-x-auto rounded-b-xl">

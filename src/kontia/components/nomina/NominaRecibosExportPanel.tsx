@@ -432,6 +432,11 @@ export function NominaRecibosExportPanel({
               <tbody className="divide-y divide-outline-variant text-xs">
                 {gruposFiltrados.map((g) => {
                   const abierto = periodoAbierto === g.periodo;
+                  const periodicidades = [...new Set(
+                    g.recibos
+                      .map((r) => String(r.periodicidad ?? '').trim())
+                      .filter(Boolean),
+                  )];
                   return (
                     <Fragment key={g.periodo}>
                       <tr
@@ -441,7 +446,7 @@ export function NominaRecibosExportPanel({
                           <button
                             type="button"
                             onClick={() => setPeriodoAbierto(abierto ? null : g.periodo)}
-                            className="flex items-center gap-1.5 font-semibold text-on-surface hover:text-primary transition-colors"
+                            className="flex flex-wrap items-center gap-1.5 font-semibold text-on-surface hover:text-primary transition-colors"
                             aria-expanded={abierto}
                           >
                             {abierto ? (
@@ -453,6 +458,11 @@ export function NominaRecibosExportPanel({
                             <span className="font-mono font-normal text-on-surface-variant">
                               ({g.periodo})
                             </span>
+                            {periodicidades.length > 0 && (
+                              <span className="font-normal text-[11px] text-on-surface-variant">
+                                · {periodicidades.join(' / ')}
+                              </span>
+                            )}
                           </button>
                         </td>
                         <td className="py-2 px-3 text-right tabular-nums">{g.totales.recibos}</td>

@@ -6,12 +6,12 @@
  *
  * Esquema real (verificado en migraciones y en el resto de la app):
  *   id, organization_id, legal_entity_id, account_code, account_name,
- *   account_type (asset|liability|income|expense|cost|equity), sat_grouping_code,
+ *   account_type (asset|liability|revenue|expense|cost|equity), sat_grouping_code,
  *   parent_account_id, is_active, tax_role, es_efectivo, actividad_flujo,
  *   clasificacion_balance
  *
  * Naturaleza: no hay columna `nature`; se deriva de `account_type`
- * (asset/expense/cost = deudora; liability/income/equity = acreedora).
+ * (asset/expense/cost = deudora; liability/revenue/equity = acreedora).
  * Nivel: no hay columna `level`; se deriva de la profundidad de `parent_account_id`.
  *
  * Nada se borra: desactivar pone `is_active = false`. Las pólizas ya
@@ -42,10 +42,10 @@ interface GrupoSat { code: string; name: string; level: number }
 
 const NATURALEZA: Record<string, 'deudora' | 'acreedora'> = {
   asset: 'deudora', expense: 'deudora', cost: 'deudora',
-  liability: 'acreedora', income: 'acreedora', equity: 'acreedora',
+  liability: 'acreedora', revenue: 'acreedora', equity: 'acreedora',
 };
 const TIPO_LABEL: Record<string, string> = {
-  asset: 'Activo', liability: 'Pasivo', income: 'Ingreso',
+  asset: 'Activo', liability: 'Pasivo', revenue: 'Ingreso',
   expense: 'Gasto', cost: 'Costo', equity: 'Capital',
 };
 const inputCls = 'h-9 w-full rounded-lg border border-outline-variant bg-surface-container-lowest px-3 font-body-sm text-on-surface';

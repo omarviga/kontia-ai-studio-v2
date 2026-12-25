@@ -221,7 +221,7 @@ export function NominaPage() {
       lineas: dispersion.lineas.length,
       conceptos: dispersion.conceptos,
       formato:
-        formato === 'chekdor_pipe' ? 'layout Chekdor' : 'delimitado con encabezado',
+        formato === 'chekdor_pipe' ? 'layout Chekador' : 'delimitado con encabezado',
       errores: errores.map((e) => ({ numero: e.numero, motivo: e.motivo })),
     });
   };
@@ -291,7 +291,7 @@ export function NominaPage() {
         legalEntityId,
         periodDate,
         contenido,
-        source: nombreArchivo || 'chekdor_dispersion',
+        source: nombreArchivo || 'chekador_dispersion',
       });
       const conc = await conciliarDispersion({ disbursementId: res.id });
       setAviso(
@@ -486,15 +486,18 @@ export function NominaPage() {
             legalEntityId={legalEntityId}
             empresaRfc={empresaRfc}
             userId={user?.id ?? null}
-            onImportado={() => void cargar()}
+            onImportado={() => {
+              setXmlImportVersion((v) => v + 1);
+              void cargar();
+            }}
           />
         </div>
       </section>
 
-      <section aria-label="Chekdor y dispersión bancaria secundaria" className="mt-4 rounded-xl border border-outline-variant bg-surface-container-low p-space-md">
-        <h2 className="font-label-md font-semibold">Flujo secundario: Chekdor y dispersión bancaria</h2>
+      <section aria-label="Chekador y dispersión bancaria secundaria" className="mt-4 rounded-xl border border-outline-variant bg-surface-container-low p-space-md">
+        <h2 className="font-label-md font-semibold">Flujo secundario: Chekador y dispersión bancaria</h2>
         <p className="mt-1 font-body-sm text-on-surface-variant">
-          Chekdor y layouts auxiliares de dispersión bancaria como apoyo secundario para control de asistencia y pagos.
+          Chekador y layouts auxiliares de dispersión bancaria como apoyo secundario para control de asistencia y pagos.
         </p>
       </section>
 
@@ -664,20 +667,6 @@ export function NominaPage() {
         </div>
       </section>
 
-      {/* Importación masiva de recibos XML de nómina con deduplicación estricta */}
-      <div className="mt-6">
-        <NominaXmlImportPanel
-          organizationId={orgId}
-          legalEntityId={legalEntityId}
-          empresaRfc={empresaRfc}
-          userId={user?.id ?? null}
-          onImportado={() => {
-            setXmlImportVersion((v) => v + 1);
-            void cargar();
-          }}
-        />
-      </div>
-
       {/* Exportación directa de recibos de nómina por periodo (PDF y Excel) */}
       <div className="mt-6">
         <NominaRecibosExportPanel
@@ -716,7 +705,7 @@ export function NominaPage() {
           <div>
             <p className="font-label-md font-semibold">Importar dispersión bancaria</p>
             <p className="font-label-xs text-on-surface-variant mt-1">
-              Acepta el <strong>export de nómina de 20 campos</strong> (se detecta solo y usa la fecha de pago del archivo), el <strong>layout de Chekdor</strong>:{' '}
+              Acepta el <strong>export de nómina de 20 campos</strong> (se detecta solo y usa la fecha de pago del archivo), el <strong>layout de Chekador</strong>:{' '}
               <code className="font-mono">SEC|CLABE|MONTO|NOMBRE|CONCEPTO|RFC</code>. O{' '}
               <strong>CSV/TSV con encabezados</strong> de cualquier sistema de nómina o del
               portal del banco: basta una columna de importe (MONTO, IMPORTE, NETO); CLABE,
