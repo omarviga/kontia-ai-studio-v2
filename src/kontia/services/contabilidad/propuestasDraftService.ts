@@ -162,9 +162,41 @@ export function extraerCfdiDocumentId(sourceKey?: string | null): string | null 
   return id.length > 0 ? id : null;
 }
 
+export interface EntryPosteadaMin {
+  id: string;
+  entry_number?: number | undefined;
+  entry_date?: string | undefined;
+  concept?: string | null | undefined;
+}
+
+export interface PropuestaPosteadaMin {
+  id: string;
+  source_key?: string | null | undefined;
+  source_data?: Record<string, unknown> | null | undefined;
+  lines?: LineaDraft[] | null | undefined;
+  journal_entry_id: string | null;
+}
+
+const escaparRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Detecta si el concepto de una póliza contabilizada menciona el UUID completo
+ * o el prefijo de 8 hex (como el que genera constructorPolizaCfdi: `CFDI AC224264`).
+ */
+export function conceptoMencionaCfdi(concepto: string | null | undefined, cfdiUuid: string): boolean {
+  const texto = String(concepto ?? '').trim();
+  const uuid = cfdiUuid.trim().toUpperCase();
+  if (!texto || uuid.length < 8) return false;
+  if (texto.toUpperCase().includes(uuid)) return true;
+  const prefijo8 = uuid.slice(0, 8);
+  if (!/^[0-9A-F]{8}$/.test(prefijo8)) return false;
+  const re = new RegExp(`(?:^|[^0-9A-F])${escaparRegex(prefijo8)}(?:$|[^0-9A-F])`, 'i');
+  return re.test(texto);
+}
+
 /**
  * Resuelve (puro) qué borradores tienen conflicto contra pólizas posteadas
- * vigentes o propuestas posteadas del mismo origen.
+ * vigentes o propuestas posteadas del mismo origen/CFDI.
  */
 export function mapearConflictosCfdiPosteados(params: {
   propuestas: PropuestaDraftItem[];
@@ -176,6 +208,8 @@ export function mapearConflictosCfdiPosteados(params: {
     entry_date?: string | undefined;
   }>;
   propuestasPosteadasPorSourceKey: Map<string, { id: string; journal_entry_id: string | null }>;
+  propuestasPosteadasPorCfdiUuid?: Map<string, PropuestaPosteadaMin> | undefined;
+  entriesPosteadasVigentes?: EntryPosteadaMin[] | undefined;
 }): Record<string, ConflictoCfdiPosteado> {
   const porUuid = new Map<
     string,
@@ -211,7 +245,7 @@ export function mapearConflictosCfdiPosteados(params: {
       continue;
     }
 
-    // 2. Revisar UUIDs en source_key (`cfdi:<id>`), source_data.uuid y líneas.
+    // Reúne todos los UUIDs de CFDI asociados a este draft.
     const uuids = new Set(extraerUuidsCfdiDePropuesta(p));
     const cfdiDocId = extraerCfdiDocumentId(sKey);
     if (cfdiDocId) {
@@ -219,6 +253,28 @@ export function mapearConflictosCfdiPosteados(params: {
       if (resuelto) uuids.add(resuelto.trim().toUpperCase());
     }
 
+    // 2. Revisar otra propuesta posted que comparta el mismo UUID de CFDI
+    //    (p. ej. si la póliza limpia se posteó con otra source_key).
+    if (params.propuestasPosteadasPorCfdiUuid) {
+      let encontrado = false;
+      for (const uuid of uuids) {
+        const hitProp = params.propuestasPosteadasPorCfdiUuid.get(uuid);
+        if (hitProp && hitProp.id !== p.id) {
+          conflictos[p.id] = {
+            cfdiUuid: uuid,
+            entryId: hitProp.journal_entry_id ?? undefined,
+            proposalId: hitProp.id,
+            motivo: `CFDI ${uuid.slice(0, 8)} ya tiene otra propuesta contabilizada. Descarta este borrador para evitar duplicar.`,
+          };
+          encontrado = true;
+          break;
+        }
+      }
+      if (encontrado) continue;
+    }
+
+    // 3. Revisar journal_lines.uuid_cfdi en pólizas posteadas vigentes.
+    let matched = false;
     for (const uuid of uuids) {
       const hit = porUuid.get(uuid);
       if (hit) {
@@ -231,7 +287,31 @@ export function mapearConflictosCfdiPosteados(params: {
           entryDate: hit.entry_date,
           motivo: `CFDI ya contabilizado en póliza ${ref}${fechaTxt}. Descarta este borrador para evitar duplicar.`,
         };
+        matched = true;
         break;
+      }
+    }
+    if (matched) continue;
+
+    // 4. Respaldo para pólizas posteadas antes del parche (cuando journal_lines.uuid_cfdi era NULL):
+    //    detectar coincidencia por UUID completo o prefijo 8-hex en journal_entries.concept.
+    if (params.entriesPosteadasVigentes && params.entriesPosteadasVigentes.length > 0) {
+      for (const uuid of uuids) {
+        const hitEntry = params.entriesPosteadasVigentes.find((e) =>
+          conceptoMencionaCfdi(e.concept, uuid)
+        );
+        if (hitEntry) {
+          const ref = hitEntry.entry_number ? `#${hitEntry.entry_number}` : hitEntry.id.slice(0, 8);
+          const fechaTxt = hitEntry.entry_date ? ` (${hitEntry.entry_date})` : '';
+          conflictos[p.id] = {
+            cfdiUuid: uuid,
+            entryId: hitEntry.id,
+            entryNumber: hitEntry.entry_number,
+            entryDate: hitEntry.entry_date,
+            motivo: `CFDI ${uuid.slice(0, 8)} coincide con póliza contabilizada ${ref}${fechaTxt}. Descarta este borrador para evitar duplicar.`,
+          };
+          break;
+        }
       }
     }
   }
@@ -239,28 +319,33 @@ export function mapearConflictosCfdiPosteados(params: {
   return conflictos;
 }
 
+export interface ResultadoDeteccionConflictos {
+  conflictos: Record<string, ConflictoCfdiPosteado>;
+  errores: string[];
+}
+
 /**
- * Consulta en lote los conflictos de CFDI ya contabilizado para los borradores
- * visibles en pantalla (excluyendo pólizas revertidas y sus contrapartidas).
+ * Consulta exhaustiva y resiliente de conflictos de CFDI ya contabilizado para
+ * los borradores visibles (source_key posted, propuestas posted con mismo UUID,
+ * journal_lines.uuid_cfdi y fallback por concepto de pólizas legacy con uuid_cfdi NULL).
+ * Nunca silencia errores de consulta: los reporta en `errores`.
  */
-export async function detectarCfdIsYaContabilizados(params: {
+export async function detectarConflictosDraftsDetallado(params: {
   organizationId: string;
   legalEntityId: string;
   propuestas: PropuestaDraftItem[];
-}): Promise<Record<string, ConflictoCfdiPosteado>> {
+}): Promise<ResultadoDeteccionConflictos> {
   const drafts = params.propuestas.filter((p) => p.status === 'draft');
-  if (!drafts.length) return {};
+  if (!drafts.length) return { conflictos: {}, errores: [] };
 
   const sb = getSupabase();
+  const errores: string[] = [];
   const cfdiDocIds = Array.from(
     new Set(
       drafts
         .map((p) => extraerCfdiDocumentId(p.source_key))
         .filter((id): id is string => Boolean(id))
     )
-  );
-  const sourceKeys = Array.from(
-    new Set(drafts.map((p) => p.source_key).filter((k): k is string => Boolean(k)))
   );
 
   const cfdiIdToUuid = new Map<string, string>();
@@ -270,43 +355,115 @@ export async function detectarCfdIsYaContabilizados(params: {
   }
 
   if (cfdiDocIds.length > 0) {
-    const { data: docs } = await sb
+    const { data: docs, error: eDocs } = await sb
       .from('cfdi_documents')
       .select('id, uuid')
       .eq('organization_id', params.organizationId)
       .eq('legal_entity_id', params.legalEntityId)
       .in('id', cfdiDocIds);
-    for (const d of docs ?? []) {
-      if (d?.id && d?.uuid) {
-        const u = String(d.uuid).trim().toUpperCase();
-        cfdiIdToUuid.set(String(d.id), u);
-        uuids.add(u);
+    if (eDocs) {
+      errores.push(`cfdi_documents: ${eDocs.message}`);
+    } else {
+      for (const d of docs ?? []) {
+        if (d?.id && d?.uuid) {
+          const u = String(d.uuid).trim().toUpperCase();
+          cfdiIdToUuid.set(String(d.id), u);
+          uuids.add(u);
+        }
       }
     }
   }
 
+  // Cargar reversiones (si falla, NO aborta el resto de la detección).
+  const revertidas = new Set<string>();
+  const { data: reversals, error: eRev } = await sb
+    .from('accounting_reversals')
+    .select('original_entry_id, reversal_entry_id')
+    .eq('organization_id', params.organizationId)
+    .eq('legal_entity_id', params.legalEntityId);
+  if (eRev) {
+    errores.push(`accounting_reversals: ${eRev.message}`);
+  } else {
+    for (const rv of reversals ?? []) {
+      if (rv?.original_entry_id) revertidas.add(String(rv.original_entry_id));
+      if (rv?.reversal_entry_id) revertidas.add(String(rv.reversal_entry_id));
+    }
+  }
+
+  // Cargar TODAS las propuestas posted de la entidad (paginación segura) para detectar
+  // tanto misma source_key como mismo UUID de CFDI posteado bajo otra referencia.
   const propuestasPosteadasPorSourceKey = new Map<
     string,
     { id: string; journal_entry_id: string | null }
   >();
-  if (sourceKeys.length > 0) {
-    const { data: postedProps } = await sb
-      .from('accounting_proposals')
-      .select('id, source_key, journal_entry_id')
-      .eq('organization_id', params.organizationId)
-      .eq('legal_entity_id', params.legalEntityId)
-      .eq('status', 'posted')
-      .in('source_key', sourceKeys);
-    for (const pp of postedProps ?? []) {
-      if (pp?.source_key) {
+  const propuestasPosteadasPorCfdiUuid = new Map<string, PropuestaPosteadaMin>();
+  const { data: postedProps, error: ePostedProps } = await sb
+    .from('accounting_proposals')
+    .select('id, source_key, source_data, lines, journal_entry_id')
+    .eq('organization_id', params.organizationId)
+    .eq('legal_entity_id', params.legalEntityId)
+    .eq('status', 'posted')
+    .limit(500);
+  if (ePostedProps) {
+    errores.push(`accounting_proposals(posted): ${ePostedProps.message}`);
+  } else {
+    for (const pp of (postedProps ?? []) as PropuestaPosteadaMin[]) {
+      const jeId = pp.journal_entry_id ? String(pp.journal_entry_id) : null;
+      if (jeId && revertidas.has(jeId)) continue;
+      if (pp.source_key) {
         propuestasPosteadasPorSourceKey.set(String(pp.source_key), {
           id: String(pp.id),
-          journal_entry_id: pp.journal_entry_id ? String(pp.journal_entry_id) : null,
+          journal_entry_id: jeId,
         });
+      }
+      const sdUuid = pp.source_data?.['uuid'];
+      if (typeof sdUuid === 'string' && sdUuid.trim()) {
+        propuestasPosteadasPorCfdiUuid.set(sdUuid.trim().toUpperCase(), pp);
+      }
+      for (const l of pp.lines ?? []) {
+        if (typeof l?.uuid_cfdi === 'string' && l.uuid_cfdi.trim()) {
+          propuestasPosteadasPorCfdiUuid.set(l.uuid_cfdi.trim().toUpperCase(), pp);
+        }
       }
     }
   }
 
+  // Cargar pólizas posteadas vigentes (hasta 1000) para cruzar con uuid_cfdi y fallback por concepto.
+  const entriesPosteadasVigentes: EntryPosteadaMin[] = [];
+  const entryMap = new Map<
+    string,
+    { entry_number?: number | undefined; entry_date?: string | undefined; concept?: string | null | undefined }
+  >();
+  const { data: entries, error: eEntries } = await sb
+    .from('journal_entries')
+    .select('id, entry_number, entry_date, concept, status')
+    .eq('organization_id', params.organizationId)
+    .eq('legal_entity_id', params.legalEntityId)
+    .eq('status', 'posted')
+    .order('entry_date', { ascending: false })
+    .limit(1000);
+  if (eEntries) {
+    errores.push(`journal_entries: ${eEntries.message}`);
+  } else {
+    for (const e of entries ?? []) {
+      const id = String(e.id);
+      if (revertidas.has(id)) continue;
+      const item: EntryPosteadaMin = {
+        id,
+        entry_number: typeof e.entry_number === 'number' ? e.entry_number : undefined,
+        entry_date: e.entry_date ? String(e.entry_date) : undefined,
+        concept: e.concept ? String(e.concept) : null,
+      };
+      entriesPosteadasVigentes.push(item);
+      entryMap.set(id, {
+        entry_number: item.entry_number,
+        entry_date: item.entry_date,
+        concept: item.concept,
+      });
+    }
+  }
+
+  // Consultar journal_lines.uuid_cfdi no nulos de la entidad (evita fallar por mayúsculas/minúsculas).
   const lineasPosteadas: Array<{
     uuid_cfdi: string;
     journal_entry_id: string;
@@ -314,68 +471,22 @@ export async function detectarCfdIsYaContabilizados(params: {
     entry_date?: string | undefined;
   }> = [];
 
-  if (uuids.size > 0) {
-    const uuidVariants = Array.from(
-      new Set(
-        Array.from(uuids).flatMap((u) => [u, u.toLowerCase()])
-      )
-    );
-    const { data: jlRows } = await sb
+  if (uuids.size > 0 && entryMap.size > 0) {
+    const { data: jlRows, error: eJl } = await sb
       .from('journal_lines')
       .select('uuid_cfdi, journal_entry_id')
       .eq('organization_id', params.organizationId)
       .eq('legal_entity_id', params.legalEntityId)
-      .in('uuid_cfdi', uuidVariants);
-
-    const entryIds = Array.from(
-      new Set(
-        (jlRows ?? [])
-          .map((r) => (r?.journal_entry_id ? String(r.journal_entry_id) : ''))
-          .filter(Boolean)
-      )
-    );
-
-    if (entryIds.length > 0) {
-      const [{ data: entries }, { data: reversals }] = await Promise.all([
-        sb
-          .from('journal_entries')
-          .select('id, entry_number, entry_date, status')
-          .eq('organization_id', params.organizationId)
-          .eq('legal_entity_id', params.legalEntityId)
-          .eq('status', 'posted')
-          .in('id', entryIds),
-        sb
-          .from('accounting_reversals')
-          .select('original_entry_id, reversal_entry_id')
-          .eq('organization_id', params.organizationId)
-          .eq('legal_entity_id', params.legalEntityId),
-      ]);
-
-      const revertidas = new Set<string>();
-      for (const rv of reversals ?? []) {
-        if (rv?.original_entry_id) revertidas.add(String(rv.original_entry_id));
-        if (rv?.reversal_entry_id) revertidas.add(String(rv.reversal_entry_id));
-      }
-
-      const entryMap = new Map<
-        string,
-        { entry_number?: number | undefined; entry_date?: string | undefined }
-      >();
-      for (const e of entries ?? []) {
-        const id = String(e.id);
-        if (!revertidas.has(id)) {
-          entryMap.set(id, {
-            entry_number: typeof e.entry_number === 'number' ? e.entry_number : undefined,
-            entry_date: e.entry_date ? String(e.entry_date) : undefined,
-          });
-        }
-      }
-
+      .not('uuid_cfdi', 'is', null)
+      .limit(2000);
+    if (eJl) {
+      errores.push(`journal_lines: ${eJl.message}`);
+    } else {
       for (const jl of jlRows ?? []) {
         const eid = jl?.journal_entry_id ? String(jl.journal_entry_id) : '';
         const u = jl?.uuid_cfdi ? String(jl.uuid_cfdi).trim().toUpperCase() : '';
         const info = entryMap.get(eid);
-        if (info && u) {
+        if (info && u && uuids.has(u)) {
           lineasPosteadas.push({
             uuid_cfdi: u,
             journal_entry_id: eid,
@@ -387,12 +498,26 @@ export async function detectarCfdIsYaContabilizados(params: {
     }
   }
 
-  return mapearConflictosCfdiPosteados({
+  const conflictos = mapearConflictosCfdiPosteados({
     propuestas: drafts,
     cfdiIdToUuid,
     lineasPosteadas,
     propuestasPosteadasPorSourceKey,
+    propuestasPosteadasPorCfdiUuid,
+    entriesPosteadasVigentes,
   });
+
+  return { conflictos, errores };
+}
+
+/** Compatibilidad directa: devuelve únicamente el mapa de conflictos por proposalId. */
+export async function detectarCfdIsYaContabilizados(params: {
+  organizationId: string;
+  legalEntityId: string;
+  propuestas: PropuestaDraftItem[];
+}): Promise<Record<string, ConflictoCfdiPosteado>> {
+  const { conflictos } = await detectarConflictosDraftsDetallado(params);
+  return conflictos;
 }
 
 function normalizarErrorRpc(msg: string, rpcNombre: string): string {
@@ -464,22 +589,20 @@ export async function descartarDraftPropuesta(params: {
 }
 
 /**
- * Regenera una propuesta draft de CFDI con la clasificación/cuentas por defecto
- * actuales, sobrescribiendo las partidas stale del draft existente.
+ * Regenera una propuesta draft de CFDI con la clasificación/reglas actuales,
+ * sobrescribiendo las partidas stale del draft existente.
  */
 export async function regenerarPropuestaDesdeCfdi(params: {
   organizationId: string;
   legalEntityId: string;
   proposal: PropuestaDraftItem;
-}): Promise<{ proposalId: string; totalDebe: number; totalHaber: number }> {
+}): Promise<{ proposalId: string; totalDebe: number; totalHaber: number; lineas: LineaDraft[] }> {
   const sb = getSupabase();
-  let cfdiUuid = extraerUuidsCfdiDePropuesta(params.proposal)[0] ?? '';
+  let cfdiUuid = '';
 
-  if (!cfdiUuid) {
-    const cfdiDocId = extraerCfdiDocumentId(params.proposal.source_key);
-    if (!cfdiDocId) {
-      throw new Error('Esta propuesta no está ligada a un CFDI y no puede regenerarse desde XML.');
-    }
+  // Prioriza el ID interno de cfdi_documents (`cfdi:<id>`) para conservar el UUID exacto.
+  const cfdiDocId = extraerCfdiDocumentId(params.proposal.source_key);
+  if (cfdiDocId) {
     const { data: doc, error } = await sb
       .from('cfdi_documents')
       .select('uuid')
@@ -487,10 +610,17 @@ export async function regenerarPropuestaDesdeCfdi(params: {
       .eq('legal_entity_id', params.legalEntityId)
       .eq('id', cfdiDocId)
       .maybeSingle();
-    if (error || !doc?.uuid) {
-      throw new Error('No se encontró el CFDI asociado en esta entidad.');
+    if (!error && doc?.uuid) {
+      cfdiUuid = String(doc.uuid);
     }
-    cfdiUuid = String(doc.uuid);
+  }
+
+  if (!cfdiUuid) {
+    cfdiUuid = extraerUuidsCfdiDePropuesta(params.proposal)[0] ?? '';
+  }
+
+  if (!cfdiUuid) {
+    throw new Error('No se encontró el CFDI asociado en esta entidad para regenerar la propuesta.');
   }
 
   const resultado = await construirPolizaCfdi({
@@ -503,5 +633,6 @@ export async function regenerarPropuestaDesdeCfdi(params: {
     proposalId: resultado.proposalId,
     totalDebe: resultado.totalDebe,
     totalHaber: resultado.totalHaber,
+    lineas: resultado.lineas,
   };
 }

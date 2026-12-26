@@ -177,18 +177,31 @@ revoke all on function public._validate_proposal_lines(uuid, uuid, jsonb)
   from public, anon, authenticated;
 
 -- Helper interno: detecta si un UUID de CFDI ya tiene una póliza posteada vigente
--- (ni original revertido ni la propia póliza de reversión).
+-- (ni original revertido ni la propia póliza de reversión). Revisa tanto
+-- journal_lines.uuid_cfdi como fallback por concepto en pólizas legacy donde
+-- rule_version era NULL y uuid_cfdi no se estampaba.
 create or replace function public._find_active_posted_entry_for_cfdi(
   p_org uuid,
   p_entity uuid,
   p_cfdi_uuid text
 ) returns uuid
-language sql
+language plpgsql
 stable
 security definer
 set search_path = public, pg_catalog
 as $function$
+declare
+  v_uuid text := upper(nullif(btrim(p_cfdi_uuid), ''));
+  v_prefix8 text;
+  v_hit uuid;
+begin
+  if v_uuid is null then
+    return null;
+  end if;
+
+  -- 1) Coincidencia exacta en journal_lines.uuid_cfdi.
   select j.id
+    into v_hit
     from public.journal_lines jl
     join public.journal_entries j
       on j.id = jl.journal_entry_id
@@ -197,8 +210,7 @@ as $function$
    where j.organization_id = p_org
      and j.legal_entity_id = p_entity
      and j.status = 'posted'
-     and nullif(btrim(p_cfdi_uuid), '') is not null
-     and upper(jl.uuid_cfdi::text) = upper(btrim(p_cfdi_uuid))
+     and upper(jl.uuid_cfdi::text) = v_uuid
      and not exists (
        select 1
          from public.accounting_reversals r
@@ -207,7 +219,36 @@ as $function$
      )
    order by j.entry_date desc, j.entry_number desc
    limit 1;
-$function$;
+
+  if v_hit is not null then
+    return v_hit;
+  end if;
+
+  -- 2) Fallback para pólizas legacy con uuid_cfdi NULL cuyo concepto incluye UUID o prefijo 8-hex.
+  v_prefix8 := left(v_uuid, 8);
+  if v_prefix8 ~ '^[0-9A-F]{8}$' then
+    select j.id
+      into v_hit
+      from public.journal_entries j
+     where j.organization_id = p_org
+       and j.legal_entity_id = p_entity
+       and j.status = 'posted'
+       and (
+         position(v_uuid in upper(coalesce(j.concept, ''))) > 0
+         or upper(coalesce(j.concept, '')) ~ ('(^|[^0-9A-F])' || v_prefix8 || '($|[^0-9A-F])')
+       )
+       and not exists (
+         select 1
+           from public.accounting_reversals r
+          where r.original_entry_id = j.id
+             or r.reversal_entry_id = j.id
+       )
+     order by j.entry_date desc, j.entry_number desc
+     limit 1;
+  end if;
+
+  return v_hit;
+end $function$;
 
 revoke all on function public._find_active_posted_entry_for_cfdi(uuid, uuid, text)
   from public, anon, authenticated;
@@ -562,6 +603,24 @@ begin
   v_cfdi_uuid := coalesce(nullif(btrim(v_cfdi_uuid), ''), nullif(btrim(v.source_data->>'uuid'), ''));
 
   if v_cfdi_uuid is not null then
+    select id into v_other_posted
+      from public.accounting_proposals ap
+     where ap.organization_id = v.organization_id
+       and ap.legal_entity_id = v.legal_entity_id
+       and ap.id <> v.id
+       and ap.status = 'posted'
+       and upper(coalesce(ap.source_data->>'uuid', '')) = upper(v_cfdi_uuid)
+       and not exists (
+         select 1
+           from public.accounting_reversals r
+          where r.original_entry_id = ap.journal_entry_id
+       )
+     limit 1;
+    if v_other_posted is not null then
+      raise exception 'Ya existe otra propuesta contabilizada (%) para el CFDI %. Descarta este borrador para evitar duplicar pólizas.',
+        v_other_posted, upper(v_cfdi_uuid);
+    end if;
+
     v_posted_entry := public._find_active_posted_entry_for_cfdi(v.organization_id, v.legal_entity_id, v_cfdi_uuid);
     if v_posted_entry is not null then
       raise exception 'El CFDI % ya tiene una póliza contabilizada vigente (%). Descarta este borrador para evitar duplicar.',
@@ -750,4 +809,13 @@ notify pgrst, 'reload schema';
 --   from public.accounting_proposals p
 --   where p.status = 'draft'
 --   order by p.created_at desc;
+--
+--   -- Diagnóstico específico para AC224264 (clasificación 601.51 vs cuenta_id stale 602.84):
+--   select d.id, d.uuid, d.classification_status, d.classification_sat_group,
+--          d.classified_at, c.numero, c.clave_prodserv, c.cuenta_id, c.cuenta_origen,
+--          ca.account_code, ca.sat_grouping_code
+--   from public.cfdi_documents d
+--   left join public.cfdi_conceptos c on c.cfdi_document_id = d.id
+--   left join public.chart_of_accounts ca on ca.id = c.cuenta_id
+--   where upper(d.uuid) like 'AC224264%';
 -- =============================================================================

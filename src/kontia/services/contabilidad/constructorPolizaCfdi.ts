@@ -43,6 +43,237 @@ export interface LineaPropuesta {
   credit: string;
   rfc?: string;
   concept?: string;
+  uuid_cfdi?: string;
+}
+
+export interface CuentaCatalogoMin {
+  id: string;
+  account_code: string;
+  sat_grouping_code?: string | null;
+  account_name?: string | null;
+  is_active?: boolean | null;
+}
+
+export interface ReglaClasificacionCfdiMin {
+  product_service_prefix: string;
+  match_level: string;
+  direccion?: string | null;
+  sat_grouping_code: string;
+  priority?: number | null;
+}
+
+const normalizarCodigoSat = (codigo?: string | null): string =>
+  String(codigo ?? '')
+    .trim()
+    .toUpperCase()
+    .replace(/\s+/g, '');
+
+const soloDigitosSat = (codigo?: string | null): string =>
+  normalizarCodigoSat(codigo).replace(/[^0-9]/g, '');
+
+/**
+ * Busca una cuenta activa del catálogo por código agrupador SAT o `account_code`
+ * (soporta formatos con punto p. ej. `601.51` y sin punto `60151` / `601510000000`).
+ */
+export function buscarCuentaPorCodigoSat(
+  cuentas: CuentaCatalogoMin[],
+  codigoSat: string
+): string | null {
+  const objetivo = normalizarCodigoSat(codigoSat);
+  if (!objetivo) return null;
+  const objetivoDigitos = soloDigitosSat(objetivo);
+
+  const activas = cuentas.filter((c) => c.is_active !== false);
+  if (activas.length === 0) return null;
+
+  // 1) Coincidencia exacta en sat_grouping_code (prefiere la de código más corto/directo).
+  const exactSat = activas
+    .filter((c) => normalizarCodigoSat(c.sat_grouping_code) === objetivo)
+    .sort((a, b) => a.account_code.length - b.account_code.length);
+  if (exactSat[0]) return String(exactSat[0].id);
+
+  // 2) Coincidencia exacta en account_code.
+  const exactCode = activas.find((c) => normalizarCodigoSat(c.account_code) === objetivo);
+  if (exactCode) return String(exactCode.id);
+
+  // 3) Coincidencia normalizada sin puntos (601.51 == 60151) o subcuenta (601.51.xx / 601510000000).
+  if (objetivoDigitos.length >= 3) {
+    const porDigitosExactos = activas
+      .filter((c) => {
+        const sd = soloDigitosSat(c.sat_grouping_code);
+        const ad = soloDigitosSat(c.account_code);
+        return (
+          sd === objetivoDigitos ||
+          ad === objetivoDigitos ||
+          (ad.startsWith(objetivoDigitos) && /^0+$/.test(ad.slice(objetivoDigitos.length)))
+        );
+      })
+      .sort((a, b) => a.account_code.length - b.account_code.length);
+    if (porDigitosExactos[0]) return String(porDigitosExactos[0].id);
+
+    const porPrefijo = activas
+      .filter((c) => {
+        const sc = normalizarCodigoSat(c.sat_grouping_code);
+        const ac = normalizarCodigoSat(c.account_code);
+        return sc.startsWith(`${objetivo}.`) || ac.startsWith(`${objetivo}.`);
+      })
+      .sort((a, b) => a.account_code.length - b.account_code.length);
+    if (porPrefijo[0]) return String(porPrefijo[0].id);
+  }
+
+  return null;
+}
+
+const PESO_MATCH_LEVEL: Record<string, number> = {
+  key: 4,
+  clave: 4,
+  class: 3,
+  clase: 3,
+  family: 2,
+  familia: 2,
+  segment: 1,
+  segmento: 1,
+};
+
+/** Elige el sat_grouping_code de la regla más específica aplicable a la clave SAT. */
+export function resolverCodigoSatPorRegla(
+  rules: ReglaClasificacionCfdiMin[],
+  claveProdServ: string | null | undefined,
+  direccion: 'emitida' | 'recibida'
+): string | null {
+  const clave = String(claveProdServ ?? '').trim();
+  if (!/^\d{4,8}$/.test(clave)) return null;
+
+  const candidatas = rules
+    .filter((r) => {
+      const dir = String(r.direccion ?? 'recibida').trim().toLowerCase();
+      if (dir !== direccion) return false;
+      const pref = String(r.product_service_prefix ?? '').trim();
+      return pref.length > 0 && clave.startsWith(pref) && Boolean(r.sat_grouping_code);
+    })
+    .sort((a, b) => {
+      const lenDiff =
+        String(b.product_service_prefix ?? '').trim().length -
+        String(a.product_service_prefix ?? '').trim().length;
+      if (lenDiff !== 0) return lenDiff;
+      const levelDiff =
+        (PESO_MATCH_LEVEL[String(b.match_level ?? '').toLowerCase()] ?? 0) -
+        (PESO_MATCH_LEVEL[String(a.match_level ?? '').toLowerCase()] ?? 0);
+      if (levelDiff !== 0) return levelDiff;
+      return Number(a.priority ?? 100) - Number(b.priority ?? 100);
+    });
+
+  return candidatas[0] ? String(candidatas[0].sat_grouping_code).trim() : null;
+}
+
+/**
+ * Resuelve (puro) la cuenta contable vigente de un concepto CFDI respetando la
+ * clasificación confirmada más reciente (p. ej. 601.51) sobre un `cuenta_id` stale (602.84).
+ *
+ * Orden de precedencia:
+ *   1) `cfdi_conceptos.cuenta_id` confirmada (`cuenta_origen = 'confirmada'`) si NO es más antigua
+ *      que `cfdi_documents.classified_at`.
+ *   2) `cfdi_documents.classification_reasons.perConcept` (por `numero`) → cuenta en catálogo.
+ *   3) `cfdi_documents.classification_sat_group` (confirmado o cuando el concepto no está confirmado).
+ *   4) Regla fija `cfdi_reglas_clasificacion` (`contraparte_rfc + clave_prodserv` → `cuenta_id`).
+ *   5) Regla `classification_rules` (`client_rfc + direccion + clave_prodserv` → `sat_grouping_code`).
+ *   6) `cfdi_conceptos.cuenta_id` existente (respaldo no confirmado).
+ *   7) `null` → el constructor usará la cuenta por defecto (`gasto_general` / `ingresos`).
+ */
+export function resolverCuentaConceptoCfdi(entrada: {
+  concepto: {
+    numero: number | null;
+    cuenta_id: string | null;
+    cuenta_origen?: string | null;
+    cuenta_confirmado_en?: string | null;
+    clave_prodserv?: string | null;
+  };
+  clasificacionDoc: {
+    status: string | null;
+    satGroup: string | null;
+    classifiedAt: string | null;
+    perConcept: Array<{ numero?: number; satGroupingCode?: string }>;
+  };
+  reglasFijasPorClave: Map<string, string>;
+  reglasClasificacion: ReglaClasificacionCfdiMin[];
+  direccion: 'emitida' | 'recibida';
+  cuentas: CuentaCatalogoMin[];
+}): { cuentaId: string | null; origen: string; satCode?: string | undefined } {
+  const { concepto, clasificacionDoc } = entrada;
+  const cuentaConfirmada =
+    concepto.cuenta_id && String(concepto.cuenta_origen ?? '').toLowerCase() === 'confirmada';
+
+  const docConfirmado = String(clasificacionDoc.status ?? '').toLowerCase() === 'confirmed';
+  const tsConcepto = concepto.cuenta_confirmado_en ? Date.parse(concepto.cuenta_confirmado_en) : NaN;
+  const tsDoc = clasificacionDoc.classifiedAt ? Date.parse(clasificacionDoc.classifiedAt) : NaN;
+  const docMasRecienteQueConcepto =
+    docConfirmado &&
+    Number.isFinite(tsDoc) &&
+    (!Number.isFinite(tsConcepto) || tsDoc > tsConcepto);
+
+  // 1) Confirmación explícita en el concepto más reciente o igual que el documento.
+  if (cuentaConfirmada && !docMasRecienteQueConcepto) {
+    return { cuentaId: String(concepto.cuenta_id), origen: 'concepto_confirmado' };
+  }
+
+  // 2) Decisión confirmada por concepto en classification_reasons.perConcept.
+  const perConceptHit = clasificacionDoc.perConcept.find(
+    (p) => Number(p.numero) === Number(concepto.numero) && Boolean(p.satGroupingCode)
+  );
+  if (perConceptHit?.satGroupingCode) {
+    const code = String(perConceptHit.satGroupingCode).trim();
+    const acctId = buscarCuentaPorCodigoSat(entrada.cuentas, code);
+    if (!acctId) {
+      throw new Error(
+        `El concepto ${concepto.numero ?? '?'} está clasificado en el código SAT ${code}, pero no existe una cuenta activa con ese código/agrupador en el catálogo de esta entidad.`
+      );
+    }
+    return { cuentaId: acctId, origen: 'doc_per_concept', satCode: code };
+  }
+
+  // 3) Clasificación global del CFDI (classification_sat_group).
+  const docSat = clasificacionDoc.satGroup ? String(clasificacionDoc.satGroup).trim() : '';
+  if (docSat && (docConfirmado || !concepto.cuenta_id || docMasRecienteQueConcepto)) {
+    const acctId = buscarCuentaPorCodigoSat(entrada.cuentas, docSat);
+    if (acctId) {
+      return { cuentaId: acctId, origen: docConfirmado ? 'doc_confirmado' : 'doc_sat_group', satCode: docSat };
+    }
+    if (docConfirmado) {
+      throw new Error(
+        `El CFDI está clasificado en el código SAT ${docSat}, pero no existe una cuenta activa con ese código/agrupador en el catálogo de esta entidad.`
+      );
+    }
+  }
+
+  // 4) Regla fija (contraparte_rfc + clave_prodserv).
+  const clave = String(concepto.clave_prodserv ?? '').trim();
+  if (clave) {
+    const reglaFijaCuenta = entrada.reglasFijasPorClave.get(clave);
+    if (reglaFijaCuenta) {
+      return { cuentaId: reglaFijaCuenta, origen: 'regla_fija_proveedor' };
+    }
+
+    // 5) Regla de clasificación (classification_rules → sat_grouping_code).
+    const satDeRegla = resolverCodigoSatPorRegla(
+      entrada.reglasClasificacion,
+      clave,
+      entrada.direccion
+    );
+    if (satDeRegla) {
+      const acctId = buscarCuentaPorCodigoSat(entrada.cuentas, satDeRegla);
+      if (acctId) {
+        return { cuentaId: acctId, origen: 'classification_rule', satCode: satDeRegla };
+      }
+    }
+  }
+
+  // 6) Respaldo: cuenta_id previamente guardada en el concepto (no confirmada).
+  if (concepto.cuenta_id) {
+    return { cuentaId: String(concepto.cuenta_id), origen: 'concepto_previo' };
+  }
+
+  // 7) Sin asignación → constructor usará cuenta_por_defecto.
+  return { cuentaId: null, origen: 'default' };
 }
 
 export interface ResultadoConstructor {
@@ -72,6 +303,10 @@ interface FilaCfdi {
   issuer_name: string | null;
   receiver_rfc: string | null;
   receiver_name: string | null;
+  classification_status?: string | null;
+  classification_sat_group?: string | null;
+  classification_reasons?: Record<string, unknown> | null;
+  classified_at?: string | null;
 }
 
 /** Importes que alimentan la póliza (siempre los guardados del CFDI, nunca recalculados). */
@@ -322,19 +557,28 @@ export async function construirPolizaCfdi(entrada: {
   const sb = getSupabase();
   const { organizationId, legalEntityId, cfdiUuid } = entrada;
 
-  // 1. El CFDI (se filtra por entidad: el UUID puede repetirse entre entidades).
-  const { data: cfdiRaw, error: eCfdi } = await sb
+  // 1. El CFDI (se filtra por entidad e insensible a mayúsculas/minúsculas en UUID).
+  const cfdiSelectBase =
+    'id, uuid, issue_date, cfdi_type, payment_method, currency, sat_status, subtotal_amount, iva_amount, ieps_amount, total_amount, ret_isr, ret_iva, impuestos_locales_trasladados, impuestos_locales_retenidos, issuer_rfc, issuer_name, receiver_rfc, receiver_name';
+  let cfdiQuery = await sb
     .from('cfdi_documents')
-    .select(
-      'id, uuid, issue_date, cfdi_type, payment_method, currency, sat_status, subtotal_amount, iva_amount, ieps_amount, total_amount, ret_isr, ret_iva, impuestos_locales_trasladados, impuestos_locales_retenidos, issuer_rfc, issuer_name, receiver_rfc, receiver_name'
-    )
+    .select(`${cfdiSelectBase}, classification_status, classification_sat_group, classification_reasons, classified_at`)
     .eq('organization_id', organizationId)
     .eq('legal_entity_id', legalEntityId)
-    .eq('uuid', cfdiUuid)
+    .ilike('uuid', cfdiUuid.trim())
     .maybeSingle();
-  if (eCfdi) throw new Error(`Leyendo el CFDI: ${eCfdi.message}`);
-  if (!cfdiRaw) throw new Error('El CFDI no existe en esta entidad.');
-  const cfdi = cfdiRaw as unknown as FilaCfdi;
+  if (cfdiQuery.error && /classification_|classified_at|does not exist|schema cache/i.test(cfdiQuery.error.message)) {
+    cfdiQuery = await sb
+      .from('cfdi_documents')
+      .select(cfdiSelectBase)
+      .eq('organization_id', organizationId)
+      .eq('legal_entity_id', legalEntityId)
+      .ilike('uuid', cfdiUuid.trim())
+      .maybeSingle();
+  }
+  if (cfdiQuery.error) throw new Error(`Leyendo el CFDI: ${cfdiQuery.error.message}`);
+  if (!cfdiQuery.data) throw new Error('El CFDI no existe en esta entidad.');
+  const cfdi = cfdiQuery.data as unknown as FilaCfdi;
 
   // v1: solo CFDI de ingreso ('I'), vigentes, en MXN y sin retenciones.
   if (String(cfdi.currency ?? 'MXN').toUpperCase() !== 'MXN') {
@@ -418,33 +662,144 @@ export async function construirPolizaCfdi(entrada: {
     ivaCobrado,
   });
 
-  // 5. Conceptos y su cuenta.
-  const { data: conceptosRaw } = await sb
+  // 5. Conceptos + clasificación confirmada + reglas actuales (contraparte y classification_rules).
+  let conceptosQuery = await sb
     .from('cfdi_conceptos')
-    .select('numero, cuenta_id, importe')
+    .select('numero, cuenta_id, cuenta_origen, cuenta_confirmado_en, clave_prodserv, importe')
     .eq('cfdi_document_id', cfdi.id)
     .order('numero');
-  const conceptos = (conceptosRaw ?? []) as Array<{
+  if (
+    conceptosQuery.error &&
+    /cuenta_origen|cuenta_confirmado_en|clave_prodserv|does not exist|schema cache/i.test(
+      conceptosQuery.error.message
+    )
+  ) {
+    conceptosQuery = await sb
+      .from('cfdi_conceptos')
+      .select('numero, cuenta_id, importe')
+      .eq('cfdi_document_id', cfdi.id)
+      .order('numero');
+  }
+  const conceptosRaw = (conceptosQuery.data ?? []) as Array<{
     numero: number | null;
     cuenta_id: string | null;
+    cuenta_origen?: string | null;
+    cuenta_confirmado_en?: string | null;
+    clave_prodserv?: string | null;
     importe: number | null;
   }>;
-  if (conceptos.length === 0) {
+  if (conceptosRaw.length === 0) {
     throw new Error('El CFDI no tiene conceptos persistidos; no se puede construir la póliza.');
   }
+
+  const contraparteRfc = esEmitido ? String(cfdi.receiver_rfc ?? '') : String(cfdi.issuer_rfc ?? '');
+  const contraparteRfcNorm = contraparteRfc.trim().toUpperCase();
+  const direccion: 'emitida' | 'recibida' = esEmitido ? 'emitida' : 'recibida';
+  const claves = Array.from(
+    new Set(
+      conceptosRaw
+        .map((c) => String(c.clave_prodserv ?? '').trim())
+        .filter((k) => /^\d{4,8}$/.test(k))
+    )
+  );
+
+  // Cargar catálogo activo (incluyendo sat_grouping_code) y reglas vigentes.
+  const cargarCuentasActivas = async (): Promise<CuentaCatalogoMin[]> => {
+    const lista: CuentaCatalogoMin[] = [];
+    for (let n = 0; ; n += 500) {
+      let r = await sb
+        .from('chart_of_accounts')
+        .select('id, account_code, sat_grouping_code, account_name, is_active')
+        .eq('legal_entity_id', legalEntityId)
+        .order('account_code')
+        .range(n, n + 499);
+      if (r.error && /is_active|does not exist|schema cache/i.test(r.error.message)) {
+        r = await sb
+          .from('chart_of_accounts')
+          .select('id, account_code, sat_grouping_code, account_name')
+          .eq('legal_entity_id', legalEntityId)
+          .order('account_code')
+          .range(n, n + 499);
+      }
+      if (r.error) break;
+      lista.push(...((r.data ?? []) as CuentaCatalogoMin[]));
+      if ((r.data?.length ?? 0) < 500) break;
+    }
+    return lista;
+  };
+
+  const [cuentasCatalogo, reglasFijasRes, reglasClasifRes] = await Promise.all([
+    cargarCuentasActivas(),
+    contraparteRfcNorm && claves.length > 0
+      ? sb
+          .from('cfdi_reglas_clasificacion')
+          .select('clave_prodserv, cuenta_id')
+          .eq('organization_id', organizationId)
+          .eq('legal_entity_id', legalEntityId)
+          .eq('contraparte_rfc', contraparteRfcNorm)
+          .eq('vigente', true)
+          .in('clave_prodserv', claves)
+      : Promise.resolve({ data: [], error: null }),
+    rfcEntidad && claves.length > 0
+      ? sb
+          .from('classification_rules')
+          .select('product_service_prefix, match_level, direccion, sat_grouping_code, priority')
+          .eq('tenant_id', organizationId)
+          .eq('client_rfc', rfcEntidad)
+          .eq('is_active', true)
+      : Promise.resolve({ data: [], error: null }),
+  ]);
+
+  const reglasFijasPorClave = new Map<string, string>();
+  if (!reglasFijasRes.error) {
+    for (const rf of reglasFijasRes.data ?? []) {
+      if (rf?.clave_prodserv && rf?.cuenta_id) {
+        reglasFijasPorClave.set(String(rf.clave_prodserv).trim(), String(rf.cuenta_id));
+      }
+    }
+  }
+  const reglasClasificacion = (!reglasClasifRes.error
+    ? (reglasClasifRes.data ?? [])
+    : []) as ReglaClasificacionCfdiMin[];
+
+  const reasonsObj = (cfdi.classification_reasons ?? null) as {
+    perConcept?: Array<{ numero?: number; satGroupingCode?: string }>;
+  } | null;
+  const clasificacionDoc = {
+    status: cfdi.classification_status ?? null,
+    satGroup: cfdi.classification_sat_group ?? null,
+    classifiedAt: cfdi.classified_at ?? null,
+    perConcept: Array.isArray(reasonsObj?.perConcept) ? reasonsObj.perConcept : [],
+  };
+
+  const conceptos = conceptosRaw.map((c) => {
+    const resuelto = resolverCuentaConceptoCfdi({
+      concepto: c,
+      clasificacionDoc,
+      reglasFijasPorClave,
+      reglasClasificacion,
+      direccion,
+      cuentas: cuentasCatalogo,
+    });
+    return {
+      numero: c.numero,
+      cuenta_id: resuelto.cuentaId,
+      importe: c.importe,
+    };
+  });
 
   const subtotal = redondear2(Number(cfdi.subtotal_amount ?? 0));
   const iva = redondear2(Number(cfdi.iva_amount ?? 0));
   const ieps = redondear2(Number(cfdi.ieps_amount ?? 0));
   const total = redondear2(Number(cfdi.total_amount ?? 0));
   const localesTrasladados = redondear2(Number(cfdi.impuestos_locales_trasladados ?? 0));
-  const contraparteRfc = esEmitido ? String(cfdi.receiver_rfc ?? '') : String(cfdi.issuer_rfc ?? '');
   const contraparteNombre = esEmitido
     ? String(cfdi.receiver_name ?? '')
     : String(cfdi.issuer_name ?? '');
   const contraparte = `${contraparteNombre} (${contraparteRfc})`.trim();
 
   // 6. Líneas (el builder puro valida el cuadre completo antes de construir).
+  const cfdiUuidUpper = String(cfdi.uuid).trim().toUpperCase();
   const lineas = construirLineasPolizaCfdi({
     esEmitido,
     conceptos,
@@ -463,7 +818,7 @@ export async function construirPolizaCfdi(entrada: {
     resolverCuentaPorDefecto: requerido,
     contraparte,
     contraparteRfc,
-  });
+  }).map((l) => ({ ...l, uuid_cfdi: cfdiUuidUpper }));
 
   // 7. Cuadre exacto (centavos).
   const totalDebe = redondear2(lineas.reduce((a, l) => a + Number(l.debit), 0));

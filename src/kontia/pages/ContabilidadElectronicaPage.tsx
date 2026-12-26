@@ -15,7 +15,7 @@ import {
   type LineaDraft,
   type PropuestaDraftItem,
   descartarDraftPropuesta,
-  detectarCfdIsYaContabilizados,
+  detectarConflictosDraftsDetallado,
   editarDraftPropuesta,
   formatearCentavos,
   regenerarPropuestaDesdeCfdi,
@@ -23,7 +23,7 @@ import {
 } from '../services/contabilidad/propuestasDraftService';
 const input='min-w-0 max-w-full rounded-lg border border-outline-variant bg-surface-container-lowest p-2';
 interface Entidad{id:string;rfc:string}
-interface Cuenta{id:string;account_code:string;account_name:string}
+interface Cuenta{id:string;account_code:string;account_name:string;sat_grouping_code?:string|null}
 interface Linea{account_id:string;debit:string;credit:string;concept:string;rfc?:string;uuid_cfdi?:string}
 type Propuesta=PropuestaDraftItem;
 interface Paquete{id:string;snapshotId:string;manifest:Record<string,unknown>;archivos:Array<{nombre:string;base64:string;xml:string}>}
@@ -41,6 +41,8 @@ export default function ContabilidadElectronicaPage(){
  const [propuestas,setPropuestas]=useState<Propuesta[]>([]),[pagina,setPagina]=useState(0),[referencia,setReferencia]=useState(generarUuid());
  const [filtroEstado,setFiltroEstado]=useState<'all'|'draft'|'posted'>('all');
  const [conflictosCfdi,setConflictosCfdi]=useState<Record<string,ConflictoCfdiPosteado>>({});
+ const [verificandoConflictos,setVerificandoConflictos]=useState(false);
+ const [erroresConflictos,setErroresConflictos]=useState<string[]>([]);
  const [motivoReversion,setMotivoReversion]=useState('');
  const [editandoDraft,setEditandoDraft]=useState(false);
  const [draftFecha,setDraftFecha]=useState(''),[draftConcepto,setDraftConcepto]=useState(''),[draftLineas,setDraftLineas]=useState<LineaDraft[]>([]);
@@ -52,24 +54,28 @@ export default function ContabilidadElectronicaPage(){
   if(org)void cargarEmpresasYActiva(org).then(({entities,activa})=>{if(!vivo)return;setEntidades(entities);const target=activeLegalEntityId&&entities.some(e=>e.id===activeLegalEntityId)?activeLegalEntityId:(activa||entities[0]?.id||'');setEntidad(target);});
   return()=>{vivo=false;contexto.current++;abort.current?.abort();};
  },[org,activeLegalEntityId]);
- useEffect(()=>{let vivo=true;contexto.current++;abort.current?.abort();setOcupado(false);setPaquete(null);setPreview('');setRevision(null);setEditandoDraft(false);setConfirmandoDescarte(false);setConflictosCfdi({});setCuentas([]);setPropuestas([]);setLineas([{account_id:'',debit:'0.00',credit:'0.00',concept:''},{account_id:'',debit:'0.00',credit:'0.00',concept:''}]);setConcepto('');setReferencia(generarUuid());
-  if(entidad&&org)void(async()=>{try{const lista:Cuenta[]=[];for(let n=0;;n+=500){const r=await getSupabase().from('chart_of_accounts').select('id,account_code,account_name,is_active').eq('legal_entity_id',entidad).order('account_code').range(n,n+499);if(r.error){if(/column .*is_active.* does not exist|schema cache/i.test(r.error.message)){const retry=await getSupabase().from('chart_of_accounts').select('id,account_code,account_name').eq('legal_entity_id',entidad).order('account_code').range(n,n+499);if(retry.error)throw retry.error;lista.push(...(retry.data??[]));if((retry.data?.length??0)<500)break;continue;}throw r.error;}lista.push(...(r.data??[]).filter((c:any)=>c.is_active!==false));if((r.data?.length??0)<500)break;}if(vivo)setCuentas(lista);}catch(e){if(vivo)setError([(e as Error).message]);}})();
+ useEffect(()=>{let vivo=true;contexto.current++;abort.current?.abort();setOcupado(false);setPaquete(null);setPreview('');setRevision(null);setEditandoDraft(false);setConfirmandoDescarte(false);setConflictosCfdi({});setErroresConflictos([]);setVerificandoConflictos(false);setCuentas([]);setPropuestas([]);setLineas([{account_id:'',debit:'0.00',credit:'0.00',concept:''},{account_id:'',debit:'0.00',credit:'0.00',concept:''}]);setConcepto('');setReferencia(generarUuid());
+  if(entidad&&org)void(async()=>{try{const lista:Cuenta[]=[];for(let n=0;;n+=500){const r=await getSupabase().from('chart_of_accounts').select('id,account_code,account_name,sat_grouping_code,is_active').eq('legal_entity_id',entidad).order('account_code').range(n,n+499);if(r.error){if(/column .*(is_active|sat_grouping_code).* does not exist|schema cache/i.test(r.error.message)){const retry=await getSupabase().from('chart_of_accounts').select('id,account_code,account_name').eq('legal_entity_id',entidad).order('account_code').range(n,n+499);if(retry.error)throw retry.error;lista.push(...(retry.data??[]));if((retry.data?.length??0)<500)break;continue;}throw r.error;}lista.push(...(r.data??[]).filter((c:any)=>c.is_active!==false));if((r.data?.length??0)<500)break;}if(vivo)setCuentas(lista);}catch(e){if(vivo)setError([(e as Error).message]);}})();
   return()=>{vivo=false;contexto.current++;abort.current?.abort();};
  },[entidad,org]);
  useEffect(()=>{let vivo=true;if(entidad&&org){
+  setVerificandoConflictos(true);
+  setErroresConflictos([]);
   let q=getSupabase().from('accounting_proposals').select('id,source_key,source_data,rule_version,concept,status,entry_date,lines,journal_entry_id,created_at').eq('organization_id',org).eq('legal_entity_id',entidad);
   if(filtroEstado!=='all')q=q.eq('status',filtroEstado);
   void q.order('created_at',{ascending:false}).range(pagina*20,pagina*20+19).then(async r=>{
    if(!vivo)return;
-   if(r.error){setError([r.error.message]);return;}
+   if(r.error){setError([r.error.message]);setVerificandoConflictos(false);return;}
    const rows=(r.data??[]) as Propuesta[];
    setPropuestas(rows);
    setRevision(prev=>prev?rows.find(x=>x.id===prev.id)??null:null);
    try{
-    const conflicts=await detectarCfdIsYaContabilizados({organizationId:org,legalEntityId:entidad,propuestas:rows});
-    if(vivo)setConflictosCfdi(conflicts);
-   }catch{
-    if(vivo)setConflictosCfdi({});
+    const {conflictos,errores}=await detectarConflictosDraftsDetallado({organizationId:org,legalEntityId:entidad,propuestas:rows});
+    if(vivo){setConflictosCfdi(conflictos);setErroresConflictos(errores);}
+   }catch(e){
+    if(vivo){setConflictosCfdi({});setErroresConflictos([(e as Error).message]);}
+   }finally{
+    if(vivo)setVerificandoConflictos(false);
    }
   });
  }return()=>{vivo=false;};},[entidad,org,pagina,reload,filtroEstado]);
@@ -114,6 +120,8 @@ export default function ContabilidadElectronicaPage(){
  async function regenerarDesdeCfdi(){if(!revision||!org||!entidad)return;const version=contexto.current;setOcupado(true);setError([]);setMensaje('');try{
   const res=await regenerarPropuestaDesdeCfdi({organizationId:org,legalEntityId:entidad,proposal:revision});
   if(version===contexto.current){
+   setRevision(prev=>prev&&prev.id===revision.id?{...prev,lines:res.lineas}:prev);
+   setDraftLineas(res.lineas.map(l=>({...l,debit:String(l.debit??'0.00'),credit:String(l.credit??'0.00'),concept:String(l.concept??'')})));
    setMensaje(`Propuesta regenerada desde CFDI con clasificación actual (Debe/Haber $${res.totalDebe.toFixed(2)}). Revisa antes de aprobar.`);
    setEditandoDraft(false);
    setConfirmandoDescarte(false);
@@ -121,7 +129,7 @@ export default function ContabilidadElectronicaPage(){
   }
  }catch(e){if(version===contexto.current)setError([(e as Error).message]);}finally{if(version===contexto.current)setOcupado(false);}}
  async function revertir(){if(!revision?.journal_entry_id)return;setOcupado(true);setError([]);try{const r=await getSupabase().rpc('reverse_accounting_entry',{p_entry:revision.journal_entry_id,p_date:fecha,p_reason:motivoReversion});if(r.error)throw r.error;setMensaje('Reversión contabilizada: '+r.data);setRevision(null);setPaquete(null);setReload(n=>n+1);}catch(e){setError([(e as Error).message]);}finally{setOcupado(false);}}
- async function aprobar(){if(!revision)return;if(conflictosCfdi[revision.id]){setError([conflictosCfdi[revision.id].motivo]);return;}const version=contexto.current;setOcupado(true);setError([]);try{const r=await getSupabase().rpc('approve_accounting_proposal',{p_id:revision.id});if(r.error)throw r.error;if(version===contexto.current){setMensaje('Póliza contabilizada: '+r.data);setRevision(null);setPaquete(null);setReload(n=>n+1);}}catch(e){if(version===contexto.current){const msg=(e as Error).message;const esEsquema=/created_by|posted_by|sat_poliza_type/i.test(msg)&&/journal_entries|does not exist|no existe|schema cache/i.test(msg);setError([esEsquema?`${msg} — Tu propuesta sigue guardada en draft sin duplicarse. Ejecuta db/kontia/fix_journal_entries_apertura.sql en Supabase y vuelve a pulsar «Aprobar y contabilizar estas partidas».`:msg]);}}finally{if(version===contexto.current)setOcupado(false);}}
+ async function aprobar(){if(!revision)return;if(verificandoConflictos){setError(['Espera a que termine la verificación de CFDI contabilizados antes de aprobar.']);return;}if(conflictosCfdi[revision.id]){setError([conflictosCfdi[revision.id].motivo]);return;}const version=contexto.current;setOcupado(true);setError([]);try{const r=await getSupabase().rpc('approve_accounting_proposal',{p_id:revision.id});if(r.error)throw r.error;if(version===contexto.current){setMensaje('Póliza contabilizada: '+r.data);setRevision(null);setPaquete(null);setReload(n=>n+1);}}catch(e){if(version===contexto.current){const msg=(e as Error).message;const esEsquema=/created_by|posted_by|sat_poliza_type/i.test(msg)&&/journal_entries|does not exist|no existe|schema cache/i.test(msg);setError([esEsquema?`${msg} — Tu propuesta sigue guardada en draft sin duplicarse. Ejecuta db/kontia/fix_journal_entries_apertura.sql en Supabase y vuelve a pulsar «Aprobar y contabilizar estas partidas».`:msg]);}}finally{if(version===contexto.current)setOcupado(false);}}
  const validacionDraft=validarLineasDraft(draftLineas);
  const conflictoRevision=revision?conflictosCfdi[revision.id]:undefined;
  const esCfdiRevision=Boolean(revision?.source_key?.startsWith('cfdi:'));
@@ -163,6 +171,10 @@ export default function ContabilidadElectronicaPage(){
      )}
     </div>
    </div>
+   {!!erroresConflictos.length&&<div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950">
+    <p className="font-semibold">Aviso al verificar duplicados de CFDI:</p>
+    <ul className="list-disc pl-4">{erroresConflictos.map((ec,idx)=><li key={idx}>{ec}</li>)}</ul>
+   </div>}
    {!propuestas.length&&<p>Sin propuestas en esta página.</p>}
    {propuestas.map(p=>{
     const conflicto=conflictosCfdi[p.id];
@@ -200,8 +212,9 @@ export default function ContabilidadElectronicaPage(){
      <thead><tr className="border-b text-left"><th className="py-1 pr-2">Cuenta</th><th className="py-1 pr-2">Concepto</th><th className="py-1 pr-2 text-right">Debe</th><th className="py-1 text-right">Haber</th></tr></thead>
      <tbody>{(revision.lines??[]).map((l,i)=>{
       const cta=cuentas.find(c=>c.id===l.account_id);
+      const etiquetaSat=cta?.sat_grouping_code&&cta.sat_grouping_code!==cta.account_code?` [SAT ${cta.sat_grouping_code}]`:'';
       return <tr key={i} className="border-b border-outline-variant/40">
-       <td className="py-1 pr-2">{cta?`${cta.account_code} · ${cta.account_name}`:l.account_id}</td>
+       <td className="py-1 pr-2">{cta?`${cta.account_code} · ${cta.account_name}${etiquetaSat}`:l.account_id}</td>
        <td className="py-1 pr-2 text-on-surface-variant">{l.concept??''}</td>
        <td className="py-1 pr-2 text-right font-mono">{l.debit}</td>
        <td className="py-1 text-right font-mono">{l.credit}</td>
@@ -253,8 +266,8 @@ export default function ContabilidadElectronicaPage(){
      </div>
     </div>}
     {autorizado&&revision.status==='draft'&&<div className="flex flex-wrap gap-2 pt-1">
-     <button type="button" className="rounded-lg bg-primary px-3 py-2 text-sm font-medium text-on-primary disabled:opacity-50" disabled={ocupado||Boolean(conflictoRevision)||editandoDraft} onClick={()=>void aprobar()}>
-      {conflictoRevision?'Bloqueado: CFDI ya contabilizado':'Aprobar y contabilizar estas partidas'}
+     <button type="button" className="rounded-lg bg-primary px-3 py-2 text-sm font-medium text-on-primary disabled:opacity-50" disabled={ocupado||verificandoConflictos||Boolean(conflictoRevision)||editandoDraft} onClick={()=>void aprobar()}>
+      {verificandoConflictos?'Verificando duplicados…':conflictoRevision?'Bloqueado: CFDI ya contabilizado':'Aprobar y contabilizar estas partidas'}
      </button>
      <button type="button" className={input+' text-sm'} disabled={ocupado} onClick={()=>{
       setDraftFecha(revision.entry_date);
@@ -263,7 +276,7 @@ export default function ContabilidadElectronicaPage(){
       setEditandoDraft(v=>!v);
       setConfirmandoDescarte(false);
      }}>{editandoDraft?'Ocultar editor':'Editar partidas'}</button>
-     {esCfdiRevision&&<button type="button" className={input+' text-sm'} disabled={ocupado||Boolean(conflictoRevision)} onClick={()=>void regenerarDesdeCfdi()}>Regenerar desde CFDI</button>}
+     {esCfdiRevision&&<button type="button" className={input+' text-sm'} disabled={ocupado||verificandoConflictos||Boolean(conflictoRevision)} onClick={()=>void regenerarDesdeCfdi()}>Regenerar desde CFDI</button>}
      <button type="button" className="rounded-lg border border-red-300 bg-white px-3 py-2 text-sm font-medium text-red-800 disabled:opacity-50" disabled={ocupado} onClick={()=>{setConfirmandoDescarte(v=>!v);setEditandoDraft(false);}}>Descartar borrador</button>
     </div>}
     {autorizado&&revision.status==='posted'&&<div className="flex flex-wrap items-end gap-2 pt-1"><label className="text-sm">Fecha de reversión <input className={input} type="date" value={fecha} onChange={e=>setFecha(e.target.value)}/></label><label className="text-sm">Motivo <input className={input} value={motivoReversion} onChange={e=>setMotivoReversion(e.target.value)}/></label><button type="button" className={input} disabled={ocupado||motivoReversion.trim().length<10} onClick={()=>void revertir()}>Confirmar reversión con contrapartida</button></div>}
